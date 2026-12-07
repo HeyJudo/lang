@@ -1,0 +1,8 @@
+# Trace demo: put the cursor on line 4 and press F8
+integer score = 85
+
+if score >= 75 {
+    print("passed")
+} else {
+    print("failed")
+}

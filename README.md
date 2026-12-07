@@ -1,0 +1,97 @@
+# Epsilon Programming Language (`lang`)
+
+Unified repository for the **Epsilon (`.epl`)** programming language toolchain, combining the lexical analyzer, syntax analyzer, desktop IDE, shared example programs, automated tests, and reserved module slots for the upcoming semantic analyzer and interpreter.
+
+## Repository Layout
+
+```text
+lang/
+├── CMakeLists.txt           # C11 build + CTest suites
+├── include/epsilon/         # Shared public C headers (token.h, lexer.h, parser.h)
+├── src/
+│   ├── common/              # Shared token table & helpers
+│   ├── lexer/               # Stage 1: Hardcoded DFA lexical analyzer
+│   ├── parser/              # Stage 2: Recursive-descent syntax analyzer
+│   ├── semantic/            # Stage 3: Semantic analyzer (reserved)
+│   ├── interpreter/         # Stage 4: Interpreter (reserved)
+│   └── cli/                 # Unified `epsilon` CLI driver
+├── examples/                # Shared .epl sample programs
+├── tests/                   # Automated regression & IDE trace tests
+├── tools/ide/               # Desktop Epsilon IDE (Python/Tkinter + GDB trace mode)
+└── docs/                    # Architecture & design documentation
+```
+
+## Quick Start
+
+### Prerequisites
+- C11 compiler (`gcc`, `clang`, or MSVC)
+- CMake 3.16+
+- Python 3 (for running tests and the optional desktop IDE)
+- GDB with Python support (optional, for IDE F8 Trace Mode on Windows)
+
+### Build
+
+**Linux / macOS:**
+```bash
+cmake -S . -B build
+cmake --build build
+```
+
+**Windows (MinGW-w64):**
+```powershell
+cmake -S . -B build -G "MinGW Makefiles"
+cmake --build build
+```
+
+This builds three executables inside `build/`:
+- `epsilon` — unified CLI
+- `epsilon-lexer` — standalone lexical analyzer
+- `epsilon-parser` — standalone syntax analyzer
+
+## Usage
+
+### Run a Single Stage or the Full Pipeline (`epsilon`)
+
+```bash
+# Run lexical analysis only (writes Symbol Table.txt next to the .epl file)
+./build/epsilon lex examples/sampleValidProgram.epl
+
+# Run syntax analysis only (writes Parse Tree.txt next to Symbol Table.txt)
+./build/epsilon parse "examples/Symbol Table.txt"
+
+# Run full check pipeline (lex -> parse)
+./build/epsilon check examples/sampleValidProgram.epl
+```
+
+### Run Standalone Stage Binaries
+
+```bash
+./build/epsilon-lexer examples/sampleValidProgram.epl
+./build/epsilon-parser "examples/Symbol Table.txt"
+```
+
+### Launch the Desktop IDE
+
+```bash
+python tools/ide/epsilon_ide.py
+```
+
+## Running Tests
+
+Run all test suites:
+```bash
+ctest --test-dir build --output-on-failure
+```
+
+Or run an individual stage's tests:
+```bash
+ctest --test-dir build -R lexer --output-on-failure
+ctest --test-dir build -R parser --output-on-failure
+ctest --test-dir build -R cli --output-on-failure
+ctest --test-dir build -R ide_trace --output-on-failure
+```
+
+## Documentation
+
+- [Architecture & Adding Stages 3 & 4](docs/architecture.md)
+- [Epsilon IDE Trace Mode Design](docs/trace-mode-design.md)
