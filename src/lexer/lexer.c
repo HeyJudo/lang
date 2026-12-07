@@ -1,140 +1,7 @@
+#include "epsilon/lexer.h"
+#include "epsilon/token.h"
 #include <stdio.h>
 #include <stdlib.h>
-
-enum {
-    TOKEN_ERROR,
-    TOKEN_END_OF_FILE,
-    TOKEN_NEWLINE,
-    TOKEN_LINE_COMMENT,
-    TOKEN_BLOCK_COMMENT,
-    TOKEN_IDENTIFIER,
-    TOKEN_INTEGER_LITERAL,
-    TOKEN_DECIMAL_LITERAL,
-    TOKEN_CHARACTER_LITERAL,
-    TOKEN_STRING_LITERAL,
-    TOKEN_KEYWORD_INTEGER,
-    TOKEN_KEYWORD_DECIMAL,
-    TOKEN_KEYWORD_CHARACTER,
-    TOKEN_KEYWORD_STRING,
-    TOKEN_KEYWORD_BOOLEAN,
-    TOKEN_KEYWORD_VECTOR,
-    TOKEN_KEYWORD_INPUT,
-    TOKEN_KEYWORD_PRINT,
-    TOKEN_KEYWORD_IF,
-    TOKEN_KEYWORD_ELIF,
-    TOKEN_KEYWORD_ELSE,
-    TOKEN_KEYWORD_WHILE,
-    TOKEN_KEYWORD_AND,
-    TOKEN_KEYWORD_OR,
-    TOKEN_KEYWORD_NOT,
-    TOKEN_KEYWORD_TRUE,
-    TOKEN_KEYWORD_FALSE,
-    TOKEN_FUNCTION_MEAN,
-    TOKEN_FUNCTION_MEDIAN,
-    TOKEN_FUNCTION_MODE,
-    TOKEN_FUNCTION_VARIANCE,
-    TOKEN_NOISE_WORD_LET,
-    TOKEN_NOISE_WORD_THE,
-    TOKEN_NOISE_WORD_OF,
-    TOKEN_NOISE_WORD_FROM,
-    TOKEN_NOISE_WORD_USING,
-    TOKEN_PLUS,
-    TOKEN_MINUS,
-    TOKEN_MULTIPLY,
-    TOKEN_DIVIDE,
-    TOKEN_FLOOR_DIVIDE,
-    TOKEN_MODULO,
-    TOKEN_EXPONENT,
-    TOKEN_ASSIGN,
-    TOKEN_PLUS_ASSIGN,
-    TOKEN_MINUS_ASSIGN,
-    TOKEN_MULTIPLY_ASSIGN,
-    TOKEN_DIVIDE_ASSIGN,
-    TOKEN_MODULO_ASSIGN,
-    TOKEN_EXPONENT_ASSIGN,
-    TOKEN_EQUAL,
-    TOKEN_NOT_EQUAL,
-    TOKEN_LESS_THAN,
-    TOKEN_GREATER_THAN,
-    TOKEN_LESS_THAN_OR_EQUAL,
-    TOKEN_GREATER_THAN_OR_EQUAL,
-    TOKEN_LEFT_PARENTHESIS,
-    TOKEN_RIGHT_PARENTHESIS,
-    TOKEN_LEFT_BRACKET,
-    TOKEN_RIGHT_BRACKET,
-    TOKEN_LEFT_BRACE,
-    TOKEN_RIGHT_BRACE,
-    TOKEN_COMMA,
-    TOKEN_COLON,
-    TOKEN_TYPE_COUNT
-};
-
-static const char *tokenName[TOKEN_TYPE_COUNT] = {
-    [TOKEN_ERROR] = "ERROR",
-    [TOKEN_END_OF_FILE] = "EOF",
-    [TOKEN_NEWLINE] = "NEWLINE",
-    [TOKEN_LINE_COMMENT] = "LINE_COMMENT",
-    [TOKEN_BLOCK_COMMENT] = "BLOCK_COMMENT",
-    [TOKEN_IDENTIFIER] = "IDENT",
-    [TOKEN_INTEGER_LITERAL] = "INT_LIT",
-    [TOKEN_DECIMAL_LITERAL] = "DEC_LIT",
-    [TOKEN_CHARACTER_LITERAL] = "CHAR_LIT",
-    [TOKEN_STRING_LITERAL] = "STR_LIT",
-    [TOKEN_KEYWORD_INTEGER] = "KW_INTEGER",
-    [TOKEN_KEYWORD_DECIMAL] = "KW_DECIMAL",
-    [TOKEN_KEYWORD_CHARACTER] = "KW_CHARACTER",
-    [TOKEN_KEYWORD_STRING] = "KW_STRING",
-    [TOKEN_KEYWORD_BOOLEAN] = "KW_BOOLEAN",
-    [TOKEN_KEYWORD_VECTOR] = "KW_VECTOR",
-    [TOKEN_KEYWORD_INPUT] = "KW_INPUT",
-    [TOKEN_KEYWORD_PRINT] = "KW_PRINT",
-    [TOKEN_KEYWORD_IF] = "KW_IF",
-    [TOKEN_KEYWORD_ELIF] = "KW_ELIF",
-    [TOKEN_KEYWORD_ELSE] = "KW_ELSE",
-    [TOKEN_KEYWORD_WHILE] = "KW_WHILE",
-    [TOKEN_KEYWORD_AND] = "KW_AND",
-    [TOKEN_KEYWORD_OR] = "KW_OR",
-    [TOKEN_KEYWORD_NOT] = "KW_NOT",
-    [TOKEN_KEYWORD_TRUE] = "KW_TRUE",
-    [TOKEN_KEYWORD_FALSE] = "KW_FALSE",
-    [TOKEN_FUNCTION_MEAN] = "FN_MEAN",
-    [TOKEN_FUNCTION_MEDIAN] = "FN_MEDIAN",
-    [TOKEN_FUNCTION_MODE] = "FN_MODE",
-    [TOKEN_FUNCTION_VARIANCE] = "FN_VARIANCE",
-    [TOKEN_NOISE_WORD_LET] = "NW_LET",
-    [TOKEN_NOISE_WORD_THE] = "NW_THE",
-    [TOKEN_NOISE_WORD_OF] = "NW_OF",
-    [TOKEN_NOISE_WORD_FROM] = "NW_FROM",
-    [TOKEN_NOISE_WORD_USING] = "NW_USING",
-    [TOKEN_PLUS] = "PLUS",
-    [TOKEN_MINUS] = "MINUS",
-    [TOKEN_MULTIPLY] = "STAR",
-    [TOKEN_DIVIDE] = "SLASH",
-    [TOKEN_FLOOR_DIVIDE] = "FLOORDIV",
-    [TOKEN_MODULO] = "PERCENT",
-    [TOKEN_EXPONENT] = "CARET",
-    [TOKEN_ASSIGN] = "ASSIGN",
-    [TOKEN_PLUS_ASSIGN] = "PLUS_EQ",
-    [TOKEN_MINUS_ASSIGN] = "MINUS_EQ",
-    [TOKEN_MULTIPLY_ASSIGN] = "STAR_EQ",
-    [TOKEN_DIVIDE_ASSIGN] = "SLASH_EQ",
-    [TOKEN_MODULO_ASSIGN] = "PERCENT_EQ",
-    [TOKEN_EXPONENT_ASSIGN] = "CARET_EQ",
-    [TOKEN_EQUAL] = "EQ",
-    [TOKEN_NOT_EQUAL] = "NOT_EQ",
-    [TOKEN_LESS_THAN] = "LT",
-    [TOKEN_GREATER_THAN] = "GT",
-    [TOKEN_LESS_THAN_OR_EQUAL] = "LE",
-    [TOKEN_GREATER_THAN_OR_EQUAL] = "GE",
-    [TOKEN_LEFT_PARENTHESIS] = "LPAREN",
-    [TOKEN_RIGHT_PARENTHESIS] = "RPAREN",
-    [TOKEN_LEFT_BRACKET] = "LBRACKET",
-    [TOKEN_RIGHT_BRACKET] = "RBRACKET",
-    [TOKEN_LEFT_BRACE] = "LBRACE",
-    [TOKEN_RIGHT_BRACE] = "RBRACE",
-    [TOKEN_COMMA] = "COMMA",
-    [TOKEN_COLON] = "COLON"
-};
 
 #define LETTER 0
 #define DIGIT 1
@@ -471,25 +338,60 @@ static int hasEpsilonExtension(const char *path) {
     return state == 4;
 }
 
+static void resetLexerState(void) {
+    charClass = 0;
+    lexeme = NULL;
+    lexLen = 0;
+    lexCapacity = 0;
+    nextChar = 0;
+    nextToken = 0;
+    errorMessage = NULL;
+    in_fp = NULL;
+    currentLine = 1;
+    currentColumn = 1;
+    tokenLine = 0;
+    tokenColumn = 0;
+}
+
+int epsilon_make_symbol_table_path(const char *source_path, char *out, size_t out_size) {
+    static const char fileName[] = "Symbol Table.txt";
+    size_t folderLength = 0;
+    size_t i;
+    if (source_path == NULL || out == NULL) {
+        return -1;
+    }
+    for (i = 0; source_path[i] != '\0'; i++) {
+        if (source_path[i] == '/' || source_path[i] == '\\') {
+            folderLength = i + 1;
+        }
+    }
+    if (folderLength + sizeof fileName > out_size) {
+        return -1;
+    }
+    for (i = 0; i < folderLength; i++) {
+        out[i] = source_path[i];
+    }
+    for (i = 0; i < sizeof fileName; i++) {
+        out[folderLength + i] = fileName[i];
+    }
+    return 0;
+}
+
 static char *makeSymbolTablePath(const char *sourcePath) {
     static const char fileName[] = "Symbol Table.txt";
-    int folderLength = 0;
-    for (int i = 0; sourcePath[i] != '\0'; i++) {
+    size_t folderLength = 0;
+    for (size_t i = 0; sourcePath[i] != '\0'; i++) {
         if (sourcePath[i] == '/' || sourcePath[i] == '\\') {
             folderLength = i + 1;
         }
     }
-    char *path = malloc(folderLength + sizeof fileName);
+    size_t totalSize = folderLength + sizeof fileName;
+    char *path = malloc(totalSize);
     if (path == NULL) {
         fprintf(stderr, "Out of memory!\n");
         exit(1);
     }
-    for (int i = 0; i < folderLength; i++) {
-        path[i] = sourcePath[i];
-    }
-    for (int i = 0; i < (int)sizeof fileName; i++) {
-        path[folderLength + i] = fileName[i];
-    }
+    epsilon_make_symbol_table_path(sourcePath, path, totalSize);
     return path;
 }
 
@@ -504,32 +406,35 @@ static int containsNulByte(FILE *file) {
     return 0;
 }
 
-int main(int argc, char *argv[]) {
-    if (argc < 2) {
-        fprintf(stderr, "Usage: %s <file.epl>\n", argv[0]);
-        return 1;
+int epsilon_lex_file(const char *source_path) {
+    resetLexerState();
+    if (source_path == NULL) {
+        fprintf(stderr, "Cannot open file: (null)\n");
+        return -1;
     }
-    if (!hasEpsilonExtension(argv[1])) {
+    if (!hasEpsilonExtension(source_path)) {
         fprintf(stderr, "Invalid file type: only .epl files can be read!\n");
-        return 1;
+        return -1;
     }
-    in_fp = fopen(argv[1], "rb");
+    in_fp = fopen(source_path, "rb");
     if (in_fp == NULL) {
-        fprintf(stderr, "Cannot open file: %s\n", argv[1]);
-        return 1;
+        fprintf(stderr, "Cannot open file: %s\n", source_path);
+        return -1;
     }
     if (containsNulByte(in_fp)) {
         fprintf(stderr, "Source file contains a NUL byte!\n");
         fclose(in_fp);
-        return 1;
+        in_fp = NULL;
+        return -1;
     }
-    char *tablePath = makeSymbolTablePath(argv[1]);
+    char *tablePath = makeSymbolTablePath(source_path);
     FILE *symbolTable = fopen(tablePath, "w");
     if (symbolTable == NULL) {
         fprintf(stderr, "Cannot create %s\n", tablePath);
         fclose(in_fp);
+        in_fp = NULL;
         free(tablePath);
-        return 1;
+        return -1;
     }
 
     printf("%-5s %-15s %s\n", "LINE:", "TOKEN:", "LEXEME:");
@@ -544,10 +449,10 @@ int main(int argc, char *argv[]) {
     while (isFinished == 0) {
         lex();
 
-        printf("%-5d %-15s ", tokenLine, tokenName[nextToken]);
+        printf("%-5d %-15s ", tokenLine, epsilon_token_names[nextToken]);
         printLexeme(stdout);
         putchar('\n');
-        fprintf(symbolTable, "%-5d | %-5d | %-15s | ", tokenLine, tokenColumn, tokenName[nextToken]);
+        fprintf(symbolTable, "%-5d | %-5d | %-15s | ", tokenLine, tokenColumn, epsilon_token_names[nextToken]);
         printLexeme(symbolTable);
         fputc('\n', symbolTable);
 
@@ -572,6 +477,8 @@ int main(int argc, char *argv[]) {
     printf("Symbol table written to %s.\n", tablePath);
     free(tablePath);
     fclose(in_fp);
+    in_fp = NULL;
     free(lexeme);
-    return errorCount > 0;
+    lexeme = NULL;
+    return errorCount > 0 ? 1 : 0;
 }

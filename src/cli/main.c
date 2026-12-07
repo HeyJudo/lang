@@ -1,0 +1,82 @@
+#include "epsilon/lexer.h"
+#include "epsilon/parser.h"
+#include <stdio.h>
+#include <string.h>
+
+#define EPSILON_VERSION "0.1.0"
+#define EPSILON_PATH_MAX 4096
+
+static void print_usage(const char *program) {
+    printf("Usage: %s <command> [args]\n\n", program);
+    printf("Commands:\n");
+    printf("  lex <file.epl>              Run lexical analysis (writes Symbol Table.txt)\n");
+    printf("  parse <Symbol Table.txt>    Run syntax analysis (writes Parse Tree.txt)\n");
+    printf("  check <file.epl>            Run lex -> parse pipeline\n");
+    printf("  analyze <file.epl>          Run semantic analysis (not yet implemented)\n");
+    printf("  run <file.epl>              Run interpreter (not yet implemented)\n");
+    printf("  --help, -h                  Show this help message\n");
+    printf("  --version, -v               Show version\n");
+}
+
+int main(int argc, char *argv[]) {
+    const char *cmd;
+    if (argc < 2) {
+        print_usage(argv[0]);
+        return 1;
+    }
+
+    cmd = argv[1];
+    if (strcmp(cmd, "--help") == 0 || strcmp(cmd, "-h") == 0) {
+        print_usage(argv[0]);
+        return 0;
+    }
+    if (strcmp(cmd, "--version") == 0 || strcmp(cmd, "-v") == 0) {
+        printf("epsilon %s\n", EPSILON_VERSION);
+        return 0;
+    }
+    if (strcmp(cmd, "lex") == 0) {
+        if (argc < 3) {
+            fprintf(stderr, "Usage: %s lex <file.epl>\n", argv[0]);
+            return 1;
+        }
+        return epsilon_lex_file(argv[2]) != 0 ? 1 : 0;
+    }
+    if (strcmp(cmd, "parse") == 0) {
+        if (argc < 3) {
+            fprintf(stderr, "Usage: %s parse \"Symbol Table.txt\"\n", argv[0]);
+            return 1;
+        }
+        return epsilon_parse_file(argv[2]) != 0 ? 1 : 0;
+    }
+    if (strcmp(cmd, "check") == 0) {
+        char table_path[EPSILON_PATH_MAX];
+        int lex_rc;
+        int parse_rc;
+        if (argc < 3) {
+            fprintf(stderr, "Usage: %s check <file.epl>\n", argv[0]);
+            return 1;
+        }
+        lex_rc = epsilon_lex_file(argv[2]);
+        if (lex_rc < 0) {
+            return 1;
+        }
+        if (epsilon_make_symbol_table_path(argv[2], table_path, sizeof table_path) != 0) {
+            fprintf(stderr, "Error: symbol table path is too long.\n");
+            return 1;
+        }
+        parse_rc = epsilon_parse_file(table_path);
+        return (lex_rc == 0 && parse_rc == 0) ? 0 : 1;
+    }
+    if (strcmp(cmd, "analyze") == 0) {
+        fprintf(stderr, "Semantic analyzer is not implemented yet.\n");
+        return 2;
+    }
+    if (strcmp(cmd, "run") == 0) {
+        fprintf(stderr, "Interpreter is not implemented yet.\n");
+        return 2;
+    }
+
+    fprintf(stderr, "Unknown command: %s\n\n", cmd);
+    print_usage(argv[0]);
+    return 1;
+}

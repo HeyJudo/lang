@@ -1,3 +1,5 @@
+#include "epsilon/parser.h"
+#include "epsilon/token.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdarg.h>
@@ -5,141 +7,6 @@
 #ifdef _WIN32
 __declspec(dllimport) int __stdcall SetConsoleOutputCP(unsigned int codePage);
 #endif
-
-enum {
-    TOKEN_ERROR,
-    TOKEN_END_OF_FILE,
-    TOKEN_NEWLINE,
-    TOKEN_LINE_COMMENT,
-    TOKEN_BLOCK_COMMENT,
-    TOKEN_IDENTIFIER,
-    TOKEN_INTEGER_LITERAL,
-    TOKEN_DECIMAL_LITERAL,
-    TOKEN_CHARACTER_LITERAL,
-    TOKEN_STRING_LITERAL,
-    TOKEN_KEYWORD_INTEGER,
-    TOKEN_KEYWORD_DECIMAL,
-    TOKEN_KEYWORD_CHARACTER,
-    TOKEN_KEYWORD_STRING,
-    TOKEN_KEYWORD_BOOLEAN,
-    TOKEN_KEYWORD_VECTOR,
-    TOKEN_KEYWORD_INPUT,
-    TOKEN_KEYWORD_PRINT,
-    TOKEN_KEYWORD_IF,
-    TOKEN_KEYWORD_ELIF,
-    TOKEN_KEYWORD_ELSE,
-    TOKEN_KEYWORD_WHILE,
-    TOKEN_KEYWORD_AND,
-    TOKEN_KEYWORD_OR,
-    TOKEN_KEYWORD_NOT,
-    TOKEN_KEYWORD_TRUE,
-    TOKEN_KEYWORD_FALSE,
-    TOKEN_FUNCTION_MEAN,
-    TOKEN_FUNCTION_MEDIAN,
-    TOKEN_FUNCTION_MODE,
-    TOKEN_FUNCTION_VARIANCE,
-    TOKEN_NOISE_WORD_LET,
-    TOKEN_NOISE_WORD_THE,
-    TOKEN_NOISE_WORD_OF,
-    TOKEN_NOISE_WORD_FROM,
-    TOKEN_NOISE_WORD_USING,
-    TOKEN_PLUS,
-    TOKEN_MINUS,
-    TOKEN_MULTIPLY,
-    TOKEN_DIVIDE,
-    TOKEN_FLOOR_DIVIDE,
-    TOKEN_MODULO,
-    TOKEN_EXPONENT,
-    TOKEN_ASSIGN,
-    TOKEN_PLUS_ASSIGN,
-    TOKEN_MINUS_ASSIGN,
-    TOKEN_MULTIPLY_ASSIGN,
-    TOKEN_DIVIDE_ASSIGN,
-    TOKEN_MODULO_ASSIGN,
-    TOKEN_EXPONENT_ASSIGN,
-    TOKEN_EQUAL,
-    TOKEN_NOT_EQUAL,
-    TOKEN_LESS_THAN,
-    TOKEN_GREATER_THAN,
-    TOKEN_LESS_THAN_OR_EQUAL,
-    TOKEN_GREATER_THAN_OR_EQUAL,
-    TOKEN_LEFT_PARENTHESIS,
-    TOKEN_RIGHT_PARENTHESIS,
-    TOKEN_LEFT_BRACKET,
-    TOKEN_RIGHT_BRACKET,
-    TOKEN_LEFT_BRACE,
-    TOKEN_RIGHT_BRACE,
-    TOKEN_COMMA,
-    TOKEN_COLON,
-    TOKEN_TYPE_COUNT
-};
-
-static const char *tokenName[TOKEN_TYPE_COUNT] = {
-    [TOKEN_ERROR] = "ERROR",
-    [TOKEN_END_OF_FILE] = "EOF",
-    [TOKEN_NEWLINE] = "NEWLINE",
-    [TOKEN_LINE_COMMENT] = "LINE_COMMENT",
-    [TOKEN_BLOCK_COMMENT] = "BLOCK_COMMENT",
-    [TOKEN_IDENTIFIER] = "IDENT",
-    [TOKEN_INTEGER_LITERAL] = "INT_LIT",
-    [TOKEN_DECIMAL_LITERAL] = "DEC_LIT",
-    [TOKEN_CHARACTER_LITERAL] = "CHAR_LIT",
-    [TOKEN_STRING_LITERAL] = "STR_LIT",
-    [TOKEN_KEYWORD_INTEGER] = "KW_INTEGER",
-    [TOKEN_KEYWORD_DECIMAL] = "KW_DECIMAL",
-    [TOKEN_KEYWORD_CHARACTER] = "KW_CHARACTER",
-    [TOKEN_KEYWORD_STRING] = "KW_STRING",
-    [TOKEN_KEYWORD_BOOLEAN] = "KW_BOOLEAN",
-    [TOKEN_KEYWORD_VECTOR] = "KW_VECTOR",
-    [TOKEN_KEYWORD_INPUT] = "KW_INPUT",
-    [TOKEN_KEYWORD_PRINT] = "KW_PRINT",
-    [TOKEN_KEYWORD_IF] = "KW_IF",
-    [TOKEN_KEYWORD_ELIF] = "KW_ELIF",
-    [TOKEN_KEYWORD_ELSE] = "KW_ELSE",
-    [TOKEN_KEYWORD_WHILE] = "KW_WHILE",
-    [TOKEN_KEYWORD_AND] = "KW_AND",
-    [TOKEN_KEYWORD_OR] = "KW_OR",
-    [TOKEN_KEYWORD_NOT] = "KW_NOT",
-    [TOKEN_KEYWORD_TRUE] = "KW_TRUE",
-    [TOKEN_KEYWORD_FALSE] = "KW_FALSE",
-    [TOKEN_FUNCTION_MEAN] = "FN_MEAN",
-    [TOKEN_FUNCTION_MEDIAN] = "FN_MEDIAN",
-    [TOKEN_FUNCTION_MODE] = "FN_MODE",
-    [TOKEN_FUNCTION_VARIANCE] = "FN_VARIANCE",
-    [TOKEN_NOISE_WORD_LET] = "NW_LET",
-    [TOKEN_NOISE_WORD_THE] = "NW_THE",
-    [TOKEN_NOISE_WORD_OF] = "NW_OF",
-    [TOKEN_NOISE_WORD_FROM] = "NW_FROM",
-    [TOKEN_NOISE_WORD_USING] = "NW_USING",
-    [TOKEN_PLUS] = "PLUS",
-    [TOKEN_MINUS] = "MINUS",
-    [TOKEN_MULTIPLY] = "STAR",
-    [TOKEN_DIVIDE] = "SLASH",
-    [TOKEN_FLOOR_DIVIDE] = "FLOORDIV",
-    [TOKEN_MODULO] = "PERCENT",
-    [TOKEN_EXPONENT] = "CARET",
-    [TOKEN_ASSIGN] = "ASSIGN",
-    [TOKEN_PLUS_ASSIGN] = "PLUS_EQ",
-    [TOKEN_MINUS_ASSIGN] = "MINUS_EQ",
-    [TOKEN_MULTIPLY_ASSIGN] = "STAR_EQ",
-    [TOKEN_DIVIDE_ASSIGN] = "SLASH_EQ",
-    [TOKEN_MODULO_ASSIGN] = "PERCENT_EQ",
-    [TOKEN_EXPONENT_ASSIGN] = "CARET_EQ",
-    [TOKEN_EQUAL] = "EQ",
-    [TOKEN_NOT_EQUAL] = "NOT_EQ",
-    [TOKEN_LESS_THAN] = "LT",
-    [TOKEN_GREATER_THAN] = "GT",
-    [TOKEN_LESS_THAN_OR_EQUAL] = "LE",
-    [TOKEN_GREATER_THAN_OR_EQUAL] = "GE",
-    [TOKEN_LEFT_PARENTHESIS] = "LPAREN",
-    [TOKEN_RIGHT_PARENTHESIS] = "RPAREN",
-    [TOKEN_LEFT_BRACKET] = "LBRACKET",
-    [TOKEN_RIGHT_BRACKET] = "RBRACKET",
-    [TOKEN_LEFT_BRACE] = "LBRACE",
-    [TOKEN_RIGHT_BRACE] = "RBRACE",
-    [TOKEN_COMMA] = "COMMA",
-    [TOKEN_COLON] = "COLON"
-};
 
 #define TREE_BRANCH "\xE2\x94\x9C\xE2\x94\x80\xE2\x94\x80 "
 #define TREE_LAST "\xE2\x94\x94\xE2\x94\x80\xE2\x94\x80 "
@@ -207,13 +74,7 @@ static int parse_statement(int parent);
 static void parse_expression(int parent);
 
 static int tokenFromName(const char *name) {
-    int type;
-    for (type = 0; type < TOKEN_TYPE_COUNT; type++) {
-        if (strcmp(name, tokenName[type]) == 0) {
-            return type;
-        }
-    }
-    return -1;
+    return epsilon_token_from_name(name);
 }
 
 static const char *findLexeme(const char *row) {
@@ -430,7 +291,7 @@ static int matchToken(int parent) {
     if (tokenType == TOKEN_NEWLINE) {
         snprintf(label, LABEL_MAX, "\\n");
     } else {
-        snprintf(label, LABEL_MAX, "%s '%.60s'", tokenName[tokenType], lexeme);
+        snprintf(label, LABEL_MAX, "%s '%.60s'", epsilon_token_names[tokenType], lexeme);
     }
     node = addNode(parent, label, tokenType);
     if (tokenType == TOKEN_LEFT_PARENTHESIS || tokenType == TOKEN_LEFT_BRACKET) {
@@ -1142,7 +1003,36 @@ static void makeParseTreePath(const char *tablePath, char *treePath, size_t size
     snprintf(treePath, size, "%.*sParse Tree.txt", folderLength, tablePath);
 }
 
-int main(int argc, char *argv[]) {
+static void resetParserState(void) {
+    symbolTable = NULL;
+    treeFile = NULL;
+    readType = 0;
+    readLine = 0;
+    readLexeme[0] = '\0';
+    lastReadType = TOKEN_NEWLINE;
+    holdingToken = 0;
+    statementLength = 0;
+    statementPosition = 0;
+    statementTooLong = 0;
+    tokenType = 0;
+    tokenLine = 0;
+    lexeme[0] = '\0';
+    previousLexeme[0] = '\0';
+    groupDepth = 0;
+    nodeCount = 0;
+    treeFull = 0;
+    treeLine[0] = '\0';
+    treePrefix[0] = '\0';
+    errorCount = 0;
+    unlistedErrorCount = 0;
+    panicMode = 0;
+    afterRecovery = 0;
+    offendingIsName = 0;
+    missingBraceReported = 0;
+    statementHasError = 0;
+}
+
+int epsilon_parse_file(const char *symbol_table_path) {
     char treePath[PATH_MAX_LENGTH];
     char message[MESSAGE_MAX + 64];
     int i;
@@ -1150,21 +1040,23 @@ int main(int argc, char *argv[]) {
 #ifdef _WIN32
     SetConsoleOutputCP(65001);
 #endif
-    if (argc < 2) {
-        printf("Usage: %s \"Symbol Table.txt\"\n", argv[0]);
-        return 1;
+    resetParserState();
+    if (symbol_table_path == NULL) {
+        printf("Error: cannot open (null).\n");
+        return -1;
     }
-    symbolTable = fopen(argv[1], "r");
+    symbolTable = fopen(symbol_table_path, "r");
     if (symbolTable == NULL) {
-        printf("Error: cannot open %s.\n", argv[1]);
-        return 1;
+        printf("Error: cannot open %s.\n", symbol_table_path);
+        return -1;
     }
-    makeParseTreePath(argv[1], treePath, sizeof treePath);
+    makeParseTreePath(symbol_table_path, treePath, sizeof treePath);
     treeFile = fopen(treePath, "w");
     if (treeFile == NULL) {
         printf("Error: cannot create %s.\n", treePath);
         fclose(symbolTable);
-        return 1;
+        symbolTable = NULL;
+        return -1;
     }
 
     output("<program>\n");
@@ -1195,6 +1087,8 @@ int main(int argc, char *argv[]) {
     printf("Parse tree written to %s.\n", treePath);
 
     fclose(symbolTable);
+    symbolTable = NULL;
     fclose(treeFile);
-    return errorCount > 0;
+    treeFile = NULL;
+    return errorCount > 0 ? 1 : 0;
 }
