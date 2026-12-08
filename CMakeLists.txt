@@ -48,6 +48,9 @@ target_link_libraries(epsilon-lexer PRIVATE epsilon_core)
 add_executable(epsilon-parser src/parser/parser_main.c)
 target_link_libraries(epsilon-parser PRIVATE epsilon_core)
 
+add_executable(epsilon-semantic src/semantic/semantic_main.c)
+target_link_libraries(epsilon-semantic PRIVATE epsilon_core)
+
 add_executable(epsilon src/cli/main.c)
 target_link_libraries(epsilon PRIVATE epsilon_core)
 

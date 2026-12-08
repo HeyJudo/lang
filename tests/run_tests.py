@@ -161,11 +161,19 @@ def test_cli(build_dir: Path):
         assert r_check.returncode == 1
         assert "lexical error(s) found." in r_check.stdout
 
-    # Reserved future stages exit 2 cleanly
-    for subcmd in ("analyze", "run"):
-        res = run_cmd([cli, subcmd, EXAMPLES / "sampleValidProgram.epl"], build_dir)
-        assert res.returncode == 2, f"Expected exit 2 for {subcmd}, got {res.returncode}"
-        assert "not implemented yet" in res.stderr.lower()
+    # Pipeline subcommand: analyze on valid program
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_path = Path(tmp)
+        sample = copy_sample("sampleValidProgram.epl", tmp_path)
+        r_analyze = run_cmd([cli, "analyze", sample], tmp_path)
+        assert r_analyze.returncode == 0, r_analyze.stdout
+        assert "0 semantic error(s)" in r_analyze.stdout
+        assert (tmp_path / "Semantic Output.txt").exists()
+
+    # Reserved future stage exits 2 cleanly
+    res = run_cmd([cli, "run", EXAMPLES / "sampleValidProgram.epl"], build_dir)
+    assert res.returncode == 2, f"Expected exit 2 for run, got {res.returncode}"
+    assert "not implemented yet" in res.stderr.lower()
 
     print("cli suite ok")
 
