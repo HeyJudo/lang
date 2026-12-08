@@ -870,14 +870,533 @@ static void check_condition(int node, const char *kw) {
 }
 
 /* ============================================================================
- * Statement Checkers (Stub — Populated in Task 4)
+ * Symbol Table Write, Change Log & Static Literal Tag Helpers
  * ============================================================================ */
+
+static void recordSymbolChange(int line, const char *action, const char *name,
+                               EpsilonType type, const char *beforeVal, const char *afterVal) {
+    SymbolChange *sc;
+    if (snapshotCount >= SEM_MAX_SNAPSHOTS) {
+        return;
+    }
+    sc = &symbolChanges[snapshotCount++];
+    sc->line = line;
+    snprintf(sc->action, sizeof sc->action, "%s", action);
+    snprintf(sc->name, sizeof sc->name, "%s", name);
+    snprintf(sc->typeName, sizeof sc->typeName, "%s", epsilon_type_name(type));
+    snprintf(sc->beforeValue, sizeof sc->beforeValue, "%s", beforeVal);
+    snprintf(sc->afterValue, sizeof sc->afterValue, "%s", afterVal);
+}
+
+static int sym_insert(const char *name, EpsilonType type, int line,
+                      int initialized, const char *initialValue) {
+    int idx;
+    if (symbolCount >= SEM_MAX_SYMBOLS) {
+        semanticError(line, "symbol table capacity exceeded (%d variables).", SEM_MAX_SYMBOLS);
+        return -1;
+    }
+    idx = symbolCount++;
+    snprintf(symbolTable[idx].name, SEM_NAME_MAX, "%s", name);
+    symbolTable[idx].type = type;
+    snprintf(symbolTable[idx].value, SEM_VALUE_MAX, "%s", initialValue);
+    symbolTable[idx].lineDeclared = line;
+    symbolTable[idx].initialized = initialized;
+    symbolTable[idx].used = 0;
+
+    recordSymbolChange(line, "DECLARE", name, type, "<none>", initialValue);
+    return idx;
+}
+
+static void sym_update(int idx, int line, const char *action, const char *newValue) {
+    char before[SEM_VALUE_MAX];
+    if (idx < 0 || idx >= symbolCount) {
+        return;
+    }
+    snprintf(before, sizeof before, "%s", symbolTable[idx].value);
+    symbolTable[idx].initialized = 1;
+    snprintf(symbolTable[idx].value, SEM_VALUE_MAX, "%s", newValue);
+    recordSymbolChange(line, action, symbolTable[idx].name, symbolTable[idx].type, before, newValue);
+}
+
+static int extractSimpleLiteral(int node, char *out, size_t outSize) {
+    int first;
+    int next;
+    int kind;
+
+    while (node >= 0) {
+        kind = currentTree->kind[node];
+        if (kind == NODE_TOKEN) {
+            int tok = currentTree->token[node];
+            if (tok == TOKEN_INTEGER_LITERAL || tok == TOKEN_DECIMAL_LITERAL
+                || tok == TOKEN_CHARACTER_LITERAL || tok == TOKEN_STRING_LITERAL
+                || tok == TOKEN_KEYWORD_TRUE || tok == TOKEN_KEYWORD_FALSE) {
+                snprintf(out, outSize, "%s", currentTree->lexeme[node]);
+                return 1;
+            }
+            return 0;
+        }
+        if (kind == NODE_VECTOR_LIT) {
+            char elemBuf[64];
+            size_t pos = 0;
+            int child;
+            int firstElem = 1;
+
+            out[pos++] = '[';
+            for (child = currentTree->firstChild[node]; child >= 0; child = currentTree->nextSibling[child]) {
+                if (currentTree->kind[child] == NODE_EXPRESSION) {
+                    if (!extractSimpleLiteral(child, elemBuf, sizeof elemBuf)) {
+                        return 0;
+                    }
+                    if (!firstElem && pos + 2 < outSize) {
+                        out[pos++] = ',';
+                        out[pos++] = ' ';
+                    }
+                    firstElem = 0;
+                    pos += (size_t)snprintf(out + pos, (pos < outSize) ? outSize - pos : 0, "%s", elemBuf);
+                    if (pos >= outSize - 2) {
+                        pos = outSize - 2;
+                        break;
+                    }
+                }
+            }
+            if (pos < outSize - 1) {
+                out[pos++] = ']';
+            }
+            out[pos] = '\0';
+            return 1;
+        }
+
+        first = currentTree->firstChild[node];
+        if (first < 0) {
+            return 0;
+        }
+        next = currentTree->nextSibling[first];
+        if (next < 0) {
+            node = first;
+            continue;
+        }
+        if (kind == NODE_UNARY && currentTree->kind[first] == NODE_TOKEN
+            && currentTree->token[first] == TOKEN_MINUS) {
+            char inner[SEM_VALUE_MAX];
+            if (extractSimpleLiteral(next, inner, sizeof inner)) {
+                snprintf(out, outSize, "-%s", inner);
+                return 1;
+            }
+            return 0;
+        }
+        if (kind == NODE_PRIMARY && currentTree->kind[first] == NODE_TOKEN
+            && currentTree->token[first] == TOKEN_LEFT_PARENTHESIS
+            && currentTree->kind[next] == NODE_EXPRESSION) {
+            node = next;
+            continue;
+        }
+        return 0;
+    }
+    return 0;
+}
+
+static void extractValueTag(int exprNode, EpsilonType exprType, char *out, size_t outSize) {
+    if (exprType == TYPE_ERROR) {
+        snprintf(out, outSize, "<error>");
+        return;
+    }
+    if (!extractSimpleLiteral(exprNode, out, outSize)) {
+        snprintf(out, outSize, "<runtime>");
+    }
+}
+
+/* ============================================================================
+ * Statement Checkers (1-to-1 with Chapter 3 Productions — Rubric #1)
+ * ============================================================================ */
+
+static void check_statement(int node);
+
+static void check_terminator(int node) {
+    /* Explicit no-op: line terminators carry no semantic action (Rubric #1). */
+    (void)node;
+}
+
+static EpsilonType check_data_type(int node) {
+    int tokNode = currentTree->firstChild[node];
+    EpsilonType type = TYPE_ERROR;
+
+    if (tokNode >= 0 && currentTree->kind[tokNode] == NODE_TOKEN) {
+        switch (currentTree->token[tokNode]) {
+        case TOKEN_KEYWORD_INTEGER:   type = TYPE_INTEGER;   break;
+        case TOKEN_KEYWORD_DECIMAL:   type = TYPE_DECIMAL;   break;
+        case TOKEN_KEYWORD_CHARACTER: type = TYPE_CHARACTER; break;
+        case TOKEN_KEYWORD_STRING:    type = TYPE_STRING;    break;
+        case TOKEN_KEYWORD_BOOLEAN:   type = TYPE_BOOLEAN;   break;
+        case TOKEN_KEYWORD_VECTOR:    type = TYPE_VECTOR;    break;
+        default:                      type = TYPE_ERROR;     break;
+        }
+        currentTree->dataType[tokNode] = type;
+    }
+    currentTree->dataType[node] = type;
+    return type;
+}
+
+static void check_declarator(int node, EpsilonType declType) {
+    int identNode = -1;
+    int initExpr = -1;
+    int child;
+    int existing;
+    int idx;
+    const char *name;
+    int line;
+
+    for (child = currentTree->firstChild[node]; child >= 0; child = currentTree->nextSibling[child]) {
+        if (currentTree->kind[child] == NODE_TOKEN && currentTree->token[child] == TOKEN_IDENTIFIER && identNode < 0) {
+            identNode = child;
+        } else if (currentTree->kind[child] == NODE_EXPRESSION) {
+            initExpr = child;
+        }
+    }
+    if (identNode < 0) {
+        return;
+    }
+
+    name = currentTree->lexeme[identNode];
+    line = currentTree->line[identNode];
+    existing = sym_lookup(name);
+
+    if (existing >= 0) {
+        /* Rubric #7 & #9: report double declaration, keep original entry */
+        semanticError(line, "variable '%s' is already declared on line %d.",
+                      name, symbolTable[existing].lineDeclared);
+        if (initExpr >= 0) {
+            (void)check_expression(initExpr);
+        }
+        currentTree->dataType[identNode] = symbolTable[existing].type;
+        currentTree->symbolIndex[identNode] = existing;
+        currentTree->dataType[node] = symbolTable[existing].type;
+        currentTree->symbolIndex[node] = existing;
+        return;
+    }
+
+    if (initExpr >= 0) {
+        char valTag[SEM_VALUE_MAX];
+        /* Evaluate initializer BEFORE inserting so "integer x = x + 1" catches undeclared x */
+        EpsilonType initType = check_expression(initExpr);
+        if (!epsilon_can_assign(declType, initType)) {
+            semanticError(line, "cannot initialize %s variable '%s' with %s.",
+                          epsilon_type_name(declType), name, epsilon_type_name(initType));
+        }
+        extractValueTag(initExpr, initType, valTag, sizeof valTag);
+        idx = sym_insert(name, declType, line, 1, valTag);
+    } else {
+        idx = sym_insert(name, declType, line, 0, "<uninitialized>");
+    }
+
+    currentTree->dataType[identNode] = declType;
+    currentTree->symbolIndex[identNode] = idx;
+    currentTree->dataType[node] = declType;
+    currentTree->symbolIndex[node] = idx;
+}
+
+static void check_declaration(int node) {
+    int child;
+    EpsilonType declType = TYPE_ERROR;
+
+    for (child = currentTree->firstChild[node]; child >= 0; child = currentTree->nextSibling[child]) {
+        if (currentTree->kind[child] == NODE_DATA_TYPE) {
+            declType = check_data_type(child);
+        } else if (currentTree->kind[child] == NODE_DECLARATOR) {
+            check_declarator(child, declType);
+        } else if (currentTree->kind[child] == NODE_TERMINATOR) {
+            check_terminator(child);
+        }
+    }
+    currentTree->dataType[node] = declType;
+}
+
+static void check_input(int node) {
+    int child;
+    int identNode = -1;
+
+    for (child = currentTree->firstChild[node]; child >= 0; child = currentTree->nextSibling[child]) {
+        if (currentTree->kind[child] == NODE_TOKEN && currentTree->token[child] == TOKEN_IDENTIFIER) {
+            identNode = child;
+        } else if (currentTree->kind[child] == NODE_TERMINATOR) {
+            check_terminator(child);
+        }
+    }
+    if (identNode < 0) {
+        return;
+    }
+
+    {
+        const char *name = currentTree->lexeme[identNode];
+        int line = currentTree->line[identNode];
+        int idx = sym_lookup(name);
+
+        if (idx < 0) {
+            reportUndeclaredOnce(line, name);
+            currentTree->dataType[identNode] = TYPE_ERROR;
+            currentTree->symbolIndex[identNode] = -1;
+            return;
+        }
+        if (symbolTable[idx].type == TYPE_VECTOR) {
+            semanticError(line, "cannot read input into vector variable '%s'.", name);
+            currentTree->dataType[identNode] = TYPE_ERROR;
+            currentTree->symbolIndex[identNode] = idx;
+            return;
+        }
+        sym_update(idx, line, "INPUT", "<input>");
+        currentTree->dataType[identNode] = symbolTable[idx].type;
+        currentTree->symbolIndex[identNode] = idx;
+    }
+}
+
+static void check_string_output(int node) {
+    int tokNode = currentTree->firstChild[node];
+    if (tokNode >= 0) {
+        currentTree->dataType[tokNode] = TYPE_STRING;
+    }
+    currentTree->dataType[node] = TYPE_STRING;
+}
+
+static void check_variable_output(int node) {
+    int identNode = currentTree->firstChild[node];
+    if (identNode >= 0) {
+        int idx = lookupVariableForRead(identNode);
+        currentTree->dataType[node] = (idx >= 0) ? symbolTable[idx].type : TYPE_ERROR;
+        currentTree->symbolIndex[node] = idx;
+    }
+}
+
+static void check_mixed_output(int node) {
+    int child;
+    for (child = currentTree->firstChild[node]; child >= 0; child = currentTree->nextSibling[child]) {
+        if (currentTree->kind[child] == NODE_TOKEN && currentTree->token[child] == TOKEN_STRING_LITERAL) {
+            currentTree->dataType[child] = TYPE_STRING;
+        } else if (currentTree->kind[child] == NODE_TOKEN && currentTree->token[child] == TOKEN_IDENTIFIER) {
+            (void)lookupVariableForRead(child);
+        }
+    }
+}
+
+static void check_output_list(int node) {
+    int child;
+    for (child = currentTree->firstChild[node]; child >= 0; child = currentTree->nextSibling[child]) {
+        if (currentTree->kind[child] == NODE_EXPRESSION) {
+            (void)check_expression(child);
+        }
+    }
+}
+
+static void check_output_content(int node) {
+    int child = currentTree->firstChild[node];
+    if (child < 0) {
+        return;
+    }
+    switch (currentTree->kind[child]) {
+    case NODE_STRING_OUTPUT:   check_string_output(child);   break;
+    case NODE_VARIABLE_OUTPUT: check_variable_output(child); break;
+    case NODE_MIXED_OUTPUT:    check_mixed_output(child);    break;
+    case NODE_OUTPUT_LIST:     check_output_list(child);     break;
+    default: break;
+    }
+}
+
+static void check_output_stmt(int node) {
+    int child;
+    for (child = currentTree->firstChild[node]; child >= 0; child = currentTree->nextSibling[child]) {
+        if (currentTree->kind[child] == NODE_OUTPUT_CONTENT) {
+            check_output_content(child);
+        } else if (currentTree->kind[child] == NODE_TERMINATOR) {
+            check_terminator(child);
+        }
+    }
+}
+
+static int check_assign_op(int node, const char **opLexemeOut) {
+    int tokNode = currentTree->firstChild[node];
+    if (tokNode >= 0 && currentTree->kind[tokNode] == NODE_TOKEN) {
+        if (opLexemeOut != NULL) {
+            *opLexemeOut = currentTree->lexeme[tokNode];
+        }
+        return currentTree->token[tokNode];
+    }
+    if (opLexemeOut != NULL) {
+        *opLexemeOut = "=";
+    }
+    return TOKEN_ASSIGN;
+}
+
+static SemBinaryOp compoundAssignToBinaryOp(int assignTok) {
+    switch (assignTok) {
+    case TOKEN_PLUS_ASSIGN:     return SEM_OP_ADD;
+    case TOKEN_MINUS_ASSIGN:    return SEM_OP_SUB;
+    case TOKEN_MULTIPLY_ASSIGN: return SEM_OP_MUL;
+    case TOKEN_DIVIDE_ASSIGN:   return SEM_OP_DIV;
+    case TOKEN_MODULO_ASSIGN:   return SEM_OP_MOD;
+    case TOKEN_EXPONENT_ASSIGN: return SEM_OP_POW;
+    default:                    return SEM_OP_COUNT;
+    }
+}
+
+static void check_assignment(int node) {
+    int child;
+    int identNode = -1;
+    int opNode = -1;
+    int rhsNode = -1;
+    const char *opLex = "=";
+    int opTok = TOKEN_ASSIGN;
+    int idx;
+    EpsilonType targetType;
+    EpsilonType rhsType;
+    const char *name;
+    int line;
+
+    for (child = currentTree->firstChild[node]; child >= 0; child = currentTree->nextSibling[child]) {
+        if (currentTree->kind[child] == NODE_TOKEN && currentTree->token[child] == TOKEN_IDENTIFIER && identNode < 0) {
+            identNode = child;
+        } else if (currentTree->kind[child] == NODE_ASSIGN_OP) {
+            opNode = child;
+        } else if (currentTree->kind[child] == NODE_EXPRESSION) {
+            rhsNode = child;
+        } else if (currentTree->kind[child] == NODE_TERMINATOR) {
+            check_terminator(child);
+        }
+    }
+    if (identNode < 0 || opNode < 0 || rhsNode < 0) {
+        return;
+    }
+
+    name = currentTree->lexeme[identNode];
+    line = currentTree->line[identNode];
+    opTok = check_assign_op(opNode, &opLex);
+    idx = sym_lookup(name);
+
+    if (idx < 0) {
+        reportUndeclaredOnce(line, name);
+        (void)check_expression(rhsNode);
+        currentTree->dataType[identNode] = TYPE_ERROR;
+        currentTree->symbolIndex[identNode] = -1;
+        return;
+    }
+
+    targetType = symbolTable[idx].type;
+    currentTree->dataType[identNode] = targetType;
+    currentTree->symbolIndex[identNode] = idx;
+
+    /* Compound assignment reads target before writing it (ADR-006) */
+    if (opTok != TOKEN_ASSIGN) {
+        if (!symbolTable[idx].initialized) {
+            semanticWarning(line, "variable '%s' used before being assigned a value.", name);
+        }
+        sym_mark_used(idx);
+    }
+
+    rhsType = check_expression(rhsNode);
+
+    if (opTok == TOKEN_ASSIGN) {
+        char valTag[SEM_VALUE_MAX];
+        if (!epsilon_can_assign(targetType, rhsType)) {
+            semanticError(line, "cannot assign %s to %s variable '%s'.",
+                          epsilon_type_name(rhsType), epsilon_type_name(targetType), name);
+        }
+        extractValueTag(rhsNode, rhsType, valTag, sizeof valTag);
+        sym_update(idx, line, "ASSIGN", valTag);
+    } else if (targetType == TYPE_CHARACTER || targetType == TYPE_STRING || targetType == TYPE_BOOLEAN) {
+        /* Chapter 3 p. 19 Rule 5: character, string, boolean take '=' only */
+        semanticError(line, "operator '%s' cannot be applied to %s variable '%s'.",
+                      opLex, epsilon_type_name(targetType), name);
+    } else if (targetType == TYPE_VECTOR) {
+        /* ADR-003: all 6 augmented ops broadcast numeric scalar across vector */
+        if (rhsType != TYPE_ERROR && rhsType != TYPE_INTEGER && rhsType != TYPE_DECIMAL) {
+            semanticError(line, "operator '%s' requires numeric operand for vector variable '%s', got %s.",
+                          opLex, name, epsilon_type_name(rhsType));
+        } else if ((opTok == TOKEN_DIVIDE_ASSIGN || opTok == TOKEN_MODULO_ASSIGN)
+                   && rhsType != TYPE_ERROR && isConstantZero(rhsNode)) {
+            semanticError(line, "division by zero.");
+        }
+        sym_update(idx, line, "COMPOUND", "<runtime>");
+    } else {
+        /* Numeric scalar compound assignment: check (target op rhs) then canAssign(target, res) */
+        if (rhsType != TYPE_ERROR) {
+            SemBinaryOp baseOp = compoundAssignToBinaryOp(opTok);
+            EpsilonType resType = epsilon_binary_result_type(baseOp, targetType, rhsType);
+            if (resType == TYPE_ERROR) {
+                semanticError(line, "operator '%s' cannot be applied to %s and %s.",
+                              opLex, epsilon_type_name(targetType), epsilon_type_name(rhsType));
+            } else if ((opTok == TOKEN_DIVIDE_ASSIGN || opTok == TOKEN_MODULO_ASSIGN)
+                       && isConstantZero(rhsNode)) {
+                semanticError(line, "division by zero.");
+            } else if (!epsilon_can_assign(targetType, resType)) {
+                semanticError(line, "cannot assign %s to %s variable '%s'.",
+                              epsilon_type_name(resType), epsilon_type_name(targetType), name);
+            }
+        }
+        sym_update(idx, line, "COMPOUND", "<runtime>");
+    }
+
+    currentTree->dataType[node] = targetType;
+    currentTree->symbolIndex[node] = idx;
+}
+
+static void check_block(int node) {
+    int child;
+    for (child = currentTree->firstChild[node]; child >= 0; child = currentTree->nextSibling[child]) {
+        if (currentTree->kind[child] == NODE_STATEMENT) {
+            check_statement(child);
+        }
+    }
+}
+
+static void check_if(int node) {
+    int child;
+    const char *activeKw = "if";
+
+    for (child = currentTree->firstChild[node]; child >= 0; child = currentTree->nextSibling[child]) {
+        int kind = currentTree->kind[child];
+        if (kind == NODE_TOKEN && currentTree->token[child] == TOKEN_KEYWORD_IF) {
+            activeKw = "if";
+        } else if (kind == NODE_TOKEN && currentTree->token[child] == TOKEN_KEYWORD_ELIF) {
+            activeKw = "elif";
+        } else if (kind == NODE_CONDITION) {
+            check_condition(child, activeKw);
+        } else if (kind == NODE_BLOCK) {
+            check_block(child);
+        }
+    }
+}
+
+static void check_while(int node) {
+    int child;
+    for (child = currentTree->firstChild[node]; child >= 0; child = currentTree->nextSibling[child]) {
+        if (currentTree->kind[child] == NODE_CONDITION) {
+            check_condition(child, "while");
+        } else if (currentTree->kind[child] == NODE_BLOCK) {
+            check_block(child);
+        }
+    }
+}
+
+static void check_statement(int node) {
+    int child = currentTree->firstChild[node];
+    if (child < 0) {
+        return;
+    }
+    switch (currentTree->kind[child]) {
+    case NODE_DECLARATION: check_declaration(child); break;
+    case NODE_ASSIGNMENT:  check_assignment(child);  break;
+    case NODE_INPUT_STMT:  check_input(child);       break;
+    case NODE_OUTPUT_STMT: check_output_stmt(child); break;
+    case NODE_IF_STMT:     check_if(child);          break;
+    case NODE_WHILE_STMT:  check_while(child);       break;
+    case NODE_SYNTAX_ERROR:
+    default:
+        break;
+    }
+}
 
 static void check_program(int root) {
     int child;
     for (child = currentTree->firstChild[root]; child >= 0; child = currentTree->nextSibling[child]) {
-        if (currentTree->kind[child] == NODE_CONDITION) {
-            check_condition(child, "if");
+        if (currentTree->kind[child] == NODE_STATEMENT) {
+            check_statement(child);
         }
     }
 }
