@@ -31,6 +31,7 @@ add_library(epsilon_core STATIC
     src/common/token.c
     src/lexer/lexer.c
     src/parser/parser.c
+    src/semantic/semantic.c
 )
 target_include_directories(epsilon_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include
