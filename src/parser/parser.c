@@ -265,44 +265,6 @@ static void getToken(void) {
     } while (tokenType == TOKEN_NEWLINE && groupDepth > 0);
 }
 
-static EpsilonNodeKind nodeKindFromLabel(const char *label, int token) {
-    if (token >= 0) {
-        return NODE_TOKEN;
-    }
-    if (strcmp(label, "<program>") == 0)        return NODE_PROGRAM;
-    if (strcmp(label, "<statement>") == 0)      return NODE_STATEMENT;
-    if (strcmp(label, "<block>") == 0)          return NODE_BLOCK;
-    if (strcmp(label, "<declaration>") == 0)    return NODE_DECLARATION;
-    if (strcmp(label, "<data_type>") == 0)      return NODE_DATA_TYPE;
-    if (strcmp(label, "<declarator>") == 0)     return NODE_DECLARATOR;
-    if (strcmp(label, "<vector_lit>") == 0)     return NODE_VECTOR_LIT;
-    if (strcmp(label, "<input_stmt>") == 0)     return NODE_INPUT_STMT;
-    if (strcmp(label, "<output_stmt>") == 0)    return NODE_OUTPUT_STMT;
-    if (strcmp(label, "<output_content>") == 0) return NODE_OUTPUT_CONTENT;
-    if (strcmp(label, "<string_output>") == 0)  return NODE_STRING_OUTPUT;
-    if (strcmp(label, "<variable_output>") == 0) return NODE_VARIABLE_OUTPUT;
-    if (strcmp(label, "<mixed_output>") == 0)   return NODE_MIXED_OUTPUT;
-    if (strcmp(label, "<output_list>") == 0)    return NODE_OUTPUT_LIST;
-    if (strcmp(label, "<assignment>") == 0)     return NODE_ASSIGNMENT;
-    if (strcmp(label, "<assign_op>") == 0)      return NODE_ASSIGN_OP;
-    if (strcmp(label, "<if_stmt>") == 0)        return NODE_IF_STMT;
-    if (strcmp(label, "<while_stmt>") == 0)     return NODE_WHILE_STMT;
-    if (strcmp(label, "<condition>") == 0)      return NODE_CONDITION;
-    if (strcmp(label, "<expression>") == 0)     return NODE_EXPRESSION;
-    if (strcmp(label, "<or_expr>") == 0)        return NODE_OR_EXPR;
-    if (strcmp(label, "<and_expr>") == 0)       return NODE_AND_EXPR;
-    if (strcmp(label, "<rel_expr>") == 0)       return NODE_REL_EXPR;
-    if (strcmp(label, "<add_expr>") == 0)       return NODE_ADD_EXPR;
-    if (strcmp(label, "<mul_expr>") == 0)       return NODE_MUL_EXPR;
-    if (strcmp(label, "<unary>") == 0)          return NODE_UNARY;
-    if (strcmp(label, "<power>") == 0)          return NODE_POWER;
-    if (strcmp(label, "<primary>") == 0)        return NODE_PRIMARY;
-    if (strcmp(label, "<index>") == 0)          return NODE_INDEX;
-    if (strcmp(label, "<func_call>") == 0)      return NODE_FUNC_CALL;
-    if (strcmp(label, "<terminator>") == 0)     return NODE_TERMINATOR;
-    return NODE_SYNTAX_ERROR;
-}
-
 static int addProgramNode(int progParent, EpsilonNodeKind kind, int token, int line, const char *rawLexeme) {
     int node;
     if (programTree.count >= EPSILON_MAX_TREE_NODES) {
@@ -330,7 +292,7 @@ static int addProgramNode(int progParent, EpsilonNodeKind kind, int token, int l
     return node;
 }
 
-static int addNodeWithLexeme(int parent, const char *label, int token, int line, const char *rawLexeme) {
+static int addNodeWithLexeme(int parent, EpsilonNodeKind kind, const char *label, int token, int line, const char *rawLexeme) {
     int node;
     int progParent;
     if (nodeCount >= MAX_NODES) {
@@ -355,15 +317,15 @@ static int addNodeWithLexeme(int parent, const char *label, int token, int line,
         progParent = programTree.root;
     }
     if (progParent >= 0) {
-        stmtToProgramNode[node] = addProgramNode(progParent, nodeKindFromLabel(label, token), token, line, rawLexeme);
+        stmtToProgramNode[node] = addProgramNode(progParent, kind, token, line, rawLexeme);
     } else {
         stmtToProgramNode[node] = -1;
     }
     return node;
 }
 
-static int addNode(int parent, const char *label, int token) {
-    return addNodeWithLexeme(parent, label, token, tokenLine, "");
+static int addNode(int parent, EpsilonNodeKind kind, const char *label, int token) {
+    return addNodeWithLexeme(parent, kind, label, token, tokenLine, "");
 }
 
 static int matchToken(int parent) {
@@ -374,7 +336,7 @@ static int matchToken(int parent) {
     } else {
         snprintf(label, LABEL_MAX, "%s '%.60s'", epsilon_token_names[tokenType], lexeme);
     }
-    node = addNodeWithLexeme(parent, label, tokenType, tokenLine, lexeme);
+    node = addNodeWithLexeme(parent, NODE_TOKEN, label, tokenType, tokenLine, lexeme);
     if (tokenType == TOKEN_LEFT_PARENTHESIS || tokenType == TOKEN_LEFT_BRACKET) {
         groupDepth++;
     }
@@ -477,11 +439,11 @@ static void parse_terminator(int parent, int afterParenthesis) {
         }
         return;
     }
-    node = addNode(parent, "<terminator>", -1);
+    node = addNode(parent, NODE_TERMINATOR, "<terminator>", -1);
     if (tokenType == TOKEN_NEWLINE) {
         matchToken(node);
     } else {
-        addNode(node, "EOF", TOKEN_END_OF_FILE);
+        addNode(node, NODE_TOKEN, "EOF", TOKEN_END_OF_FILE);
     }
 }
 
@@ -495,7 +457,7 @@ static void parse_index(int parent) {
     int index;
     matchToken(parent);
     if (tokenType != TOKEN_RIGHT_BRACKET) {
-        index = addNode(parent, "<index>", -1);
+        index = addNode(parent, NODE_INDEX, "<index>", -1);
         parse_expression(index);
         if (!panicMode && tokenType == TOKEN_COLON) {
             matchToken(index);
@@ -513,7 +475,7 @@ static void parse_index(int parent) {
 }
 
 static void parse_vector_lit(int parent) {
-    int node = addNode(parent, "<vector_lit>", -1);
+    int node = addNode(parent, NODE_VECTOR_LIT, "<vector_lit>", -1);
     matchToken(node);
     if (tokenType == TOKEN_RIGHT_BRACKET) {
         matchToken(node);
@@ -535,7 +497,7 @@ static void parse_vector_lit(int parent) {
 }
 
 static void parse_func_call(int parent) {
-    int node = addNode(parent, "<func_call>", -1);
+    int node = addNode(parent, NODE_FUNC_CALL, "<func_call>", -1);
     char name[NAME_MAX];
     snprintf(name, NAME_MAX, "%.63s", lexeme);
     matchToken(node);
@@ -556,7 +518,7 @@ static void parse_func_call(int parent) {
 }
 
 static void parse_primary(int parent) {
-    int node = addNode(parent, "<primary>", -1);
+    int node = addNode(parent, NODE_PRIMARY, "<primary>", -1);
     switch (tokenType) {
     case TOKEN_INTEGER_LITERAL:
     case TOKEN_DECIMAL_LITERAL:
@@ -604,7 +566,7 @@ static void parse_primary(int parent) {
 }
 
 static void parse_power(int parent) {
-    int node = addNode(parent, "<power>", -1);
+    int node = addNode(parent, NODE_POWER, "<power>", -1);
     parse_primary(node);
     if (!panicMode && tokenType == TOKEN_EXPONENT) {
         matchToken(node);
@@ -613,7 +575,7 @@ static void parse_power(int parent) {
 }
 
 static void parse_unary(int parent) {
-    int node = addNode(parent, "<unary>", -1);
+    int node = addNode(parent, NODE_UNARY, "<unary>", -1);
     if (tokenType == TOKEN_KEYWORD_NOT || tokenType == TOKEN_MINUS) {
         matchToken(node);
         parse_unary(node);
@@ -623,7 +585,7 @@ static void parse_unary(int parent) {
 }
 
 static void parse_mul_expr(int parent) {
-    int node = addNode(parent, "<mul_expr>", -1);
+    int node = addNode(parent, NODE_MUL_EXPR, "<mul_expr>", -1);
     parse_unary(node);
     while (!panicMode && tokenType >= TOKEN_MULTIPLY && tokenType <= TOKEN_MODULO) {
         matchToken(node);
@@ -632,7 +594,7 @@ static void parse_mul_expr(int parent) {
 }
 
 static void parse_add_expr(int parent) {
-    int node = addNode(parent, "<add_expr>", -1);
+    int node = addNode(parent, NODE_ADD_EXPR, "<add_expr>", -1);
     parse_mul_expr(node);
     while (!panicMode && (tokenType == TOKEN_PLUS || tokenType == TOKEN_MINUS)) {
         matchToken(node);
@@ -641,7 +603,7 @@ static void parse_add_expr(int parent) {
 }
 
 static void parse_rel_expr(int parent) {
-    int node = addNode(parent, "<rel_expr>", -1);
+    int node = addNode(parent, NODE_REL_EXPR, "<rel_expr>", -1);
     parse_add_expr(node);
     while (!panicMode && tokenType >= TOKEN_EQUAL && tokenType <= TOKEN_GREATER_THAN_OR_EQUAL) {
         matchToken(node);
@@ -650,7 +612,7 @@ static void parse_rel_expr(int parent) {
 }
 
 static void parse_and_expr(int parent) {
-    int node = addNode(parent, "<and_expr>", -1);
+    int node = addNode(parent, NODE_AND_EXPR, "<and_expr>", -1);
     parse_rel_expr(node);
     while (!panicMode && tokenType == TOKEN_KEYWORD_AND) {
         matchToken(node);
@@ -659,7 +621,7 @@ static void parse_and_expr(int parent) {
 }
 
 static void parse_or_expr(int parent) {
-    int node = addNode(parent, "<or_expr>", -1);
+    int node = addNode(parent, NODE_OR_EXPR, "<or_expr>", -1);
     parse_and_expr(node);
     while (!panicMode && tokenType == TOKEN_KEYWORD_OR) {
         matchToken(node);
@@ -668,7 +630,7 @@ static void parse_or_expr(int parent) {
 }
 
 static void parse_expression(int parent) {
-    int node = addNode(parent, "<expression>", -1);
+    int node = addNode(parent, NODE_EXPRESSION, "<expression>", -1);
     parse_or_expr(node);
 }
 
@@ -686,7 +648,7 @@ static void parse_condition(int parent, const char *keyword) {
     if (!startsExpression(tokenType)) {
         syntaxError("condition expected after '%s'.", keyword);
     } else {
-        parse_expression(addNode(parent, "<condition>", -1));
+        parse_expression(addNode(parent, NODE_CONDITION, "<condition>", -1));
     }
     if (panicMode) {
         skipToBlock();
@@ -699,7 +661,7 @@ static void parse_block(int parent, const char *name) {
         syntaxError("'{' expected to start the %s.", name);
         return;
     }
-    node = addNode(parent, "<block>", -1);
+    node = addNode(parent, NODE_BLOCK, "<block>", -1);
     matchToken(node);
     while (tokenType != TOKEN_RIGHT_BRACE && tokenType != TOKEN_END_OF_FILE) {
         if (tokenType == TOKEN_NEWLINE) {
@@ -720,7 +682,7 @@ static void parse_block(int parent, const char *name) {
 }
 
 static void parse_if(int parent) {
-    int node = addNode(parent, "<if_stmt>", -1);
+    int node = addNode(parent, NODE_IF_STMT, "<if_stmt>", -1);
     int sawNewline;
     int sawElse = 0;
     matchToken(node);
@@ -737,7 +699,7 @@ static void parse_if(int parent) {
             return;
         }
         if (sawNewline) {
-            addNode(node, "\\n", TOKEN_NEWLINE);
+            addNode(node, NODE_TOKEN, "\\n", TOKEN_NEWLINE);
         }
         if (sawElse) {
             syntaxError("unexpected token '%s' after 'else'.", lexeme);
@@ -758,7 +720,7 @@ static void parse_if(int parent) {
 }
 
 static void parse_while(int parent) {
-    int node = addNode(parent, "<while_stmt>", -1);
+    int node = addNode(parent, NODE_WHILE_STMT, "<while_stmt>", -1);
     matchToken(node);
     parse_condition(node, "while");
     skipOptionalNewline(node);
@@ -770,7 +732,7 @@ static void parse_while(int parent) {
 }
 
 static void parse_input(int parent) {
-    int node = addNode(parent, "<input_stmt>", -1);
+    int node = addNode(parent, NODE_INPUT_STMT, "<input_stmt>", -1);
     matchToken(node);
     if (tokenType != TOKEN_LEFT_PARENTHESIS) {
         syntaxError("'(' expected after 'input'.");
@@ -814,22 +776,22 @@ static int peekType(int distance) {
 }
 
 static void parse_string_output(int parent) {
-    matchToken(addNode(parent, "<string_output>", -1));
+    matchToken(addNode(parent, NODE_STRING_OUTPUT, "<string_output>", -1));
 }
 
 static void parse_variable_output(int parent) {
-    matchToken(addNode(parent, "<variable_output>", -1));
+    matchToken(addNode(parent, NODE_VARIABLE_OUTPUT, "<variable_output>", -1));
 }
 
 static void parse_mixed_output(int parent) {
-    int node = addNode(parent, "<mixed_output>", -1);
+    int node = addNode(parent, NODE_MIXED_OUTPUT, "<mixed_output>", -1);
     matchToken(node);
     matchToken(node);
     matchToken(node);
 }
 
 static void parse_output_list(int parent) {
-    int node = addNode(parent, "<output_list>", -1);
+    int node = addNode(parent, NODE_OUTPUT_LIST, "<output_list>", -1);
     parse_expression(node);
     while (!panicMode && tokenType == TOKEN_COMMA) {
         matchToken(node);
@@ -838,7 +800,7 @@ static void parse_output_list(int parent) {
 }
 
 static void parse_output_content(int parent) {
-    int node = addNode(parent, "<output_content>", -1);
+    int node = addNode(parent, NODE_OUTPUT_CONTENT, "<output_content>", -1);
     if (tokenType == TOKEN_STRING_LITERAL && peekType(1) == TOKEN_RIGHT_PARENTHESIS) {
         parse_string_output(node);
     } else if (tokenType == TOKEN_IDENTIFIER && peekType(1) == TOKEN_RIGHT_PARENTHESIS) {
@@ -852,7 +814,7 @@ static void parse_output_content(int parent) {
 }
 
 static void parse_output_stmt(int parent) {
-    int node = addNode(parent, "<output_stmt>", -1);
+    int node = addNode(parent, NODE_OUTPUT_STMT, "<output_stmt>", -1);
     matchToken(node);
     if (tokenType != TOKEN_LEFT_PARENTHESIS) {
         syntaxError("'(' expected after 'print'.");
@@ -884,11 +846,11 @@ static void parse_assign_op(int parent) {
         syntaxError("assignment operator expected after '%s'.", previousLexeme);
         return;
     }
-    matchToken(addNode(parent, "<assign_op>", -1));
+    matchToken(addNode(parent, NODE_ASSIGN_OP, "<assign_op>", -1));
 }
 
 static void parse_assignment(int parent) {
-    int node = addNode(parent, "<assignment>", -1);
+    int node = addNode(parent, NODE_ASSIGNMENT, "<assignment>", -1);
     matchToken(node);
     parse_assign_op(node);
     if (panicMode) {
@@ -902,11 +864,11 @@ static void parse_assignment(int parent) {
 }
 
 static void parse_data_type(int parent) {
-    matchToken(addNode(parent, "<data_type>", -1));
+    matchToken(addNode(parent, NODE_DATA_TYPE, "<data_type>", -1));
 }
 
 static void parse_declarator(int parent) {
-    int node = addNode(parent, "<declarator>", -1);
+    int node = addNode(parent, NODE_DECLARATOR, "<declarator>", -1);
     char name[NAME_MAX];
     if (tokenType != TOKEN_IDENTIFIER) {
         if (isReservedWord(tokenType)) {
@@ -929,7 +891,7 @@ static void parse_declarator(int parent) {
 }
 
 static void parse_declaration(int parent) {
-    int node = addNode(parent, "<declaration>", -1);
+    int node = addNode(parent, NODE_DECLARATION, "<declaration>", -1);
     parse_data_type(node);
     parse_declarator(node);
     while (!panicMode && tokenType == TOKEN_COMMA) {
@@ -955,7 +917,7 @@ static void reportBadStatementStart(void) {
 }
 
 static int parse_statement(int parent) {
-    int node = addNode(parent, "<statement>", -1);
+    int node = addNode(parent, NODE_STATEMENT, "<statement>", -1);
     switch (tokenType) {
     case TOKEN_KEYWORD_INTEGER:
     case TOKEN_KEYWORD_DECIMAL:
@@ -985,7 +947,7 @@ static int parse_statement(int parent) {
         break;
     }
     if (panicMode) {
-        addNode(node, "<syntax error: rest of the statement is skipped>", -1);
+        addNode(node, NODE_SYNTAX_ERROR, "<syntax error: rest of the statement is skipped>", -1);
         recoverFromError();
     }
     return node;
