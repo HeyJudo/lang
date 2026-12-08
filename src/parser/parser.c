@@ -60,6 +60,9 @@ static int treeFull;
 static char treeLine[TREE_LINE_MAX];
 static char treePrefix[PREFIX_MAX];
 
+static EpsilonParseTree programTree;
+static int stmtToProgramNode[MAX_NODES];
+
 static int errorLine[MAX_ERRORS];
 static char errorText[MAX_ERRORS][MESSAGE_MAX];
 static int errorCount;
@@ -262,8 +265,74 @@ static void getToken(void) {
     } while (tokenType == TOKEN_NEWLINE && groupDepth > 0);
 }
 
-static int addNode(int parent, const char *label, int token) {
+static EpsilonNodeKind nodeKindFromLabel(const char *label, int token) {
+    if (token >= 0) {
+        return NODE_TOKEN;
+    }
+    if (strcmp(label, "<program>") == 0)        return NODE_PROGRAM;
+    if (strcmp(label, "<statement>") == 0)      return NODE_STATEMENT;
+    if (strcmp(label, "<block>") == 0)          return NODE_BLOCK;
+    if (strcmp(label, "<declaration>") == 0)    return NODE_DECLARATION;
+    if (strcmp(label, "<data_type>") == 0)      return NODE_DATA_TYPE;
+    if (strcmp(label, "<declarator>") == 0)     return NODE_DECLARATOR;
+    if (strcmp(label, "<vector_lit>") == 0)     return NODE_VECTOR_LIT;
+    if (strcmp(label, "<input_stmt>") == 0)     return NODE_INPUT_STMT;
+    if (strcmp(label, "<output_stmt>") == 0)    return NODE_OUTPUT_STMT;
+    if (strcmp(label, "<output_content>") == 0) return NODE_OUTPUT_CONTENT;
+    if (strcmp(label, "<string_output>") == 0)  return NODE_STRING_OUTPUT;
+    if (strcmp(label, "<variable_output>") == 0) return NODE_VARIABLE_OUTPUT;
+    if (strcmp(label, "<mixed_output>") == 0)   return NODE_MIXED_OUTPUT;
+    if (strcmp(label, "<output_list>") == 0)    return NODE_OUTPUT_LIST;
+    if (strcmp(label, "<assignment>") == 0)     return NODE_ASSIGNMENT;
+    if (strcmp(label, "<assign_op>") == 0)      return NODE_ASSIGN_OP;
+    if (strcmp(label, "<if_stmt>") == 0)        return NODE_IF_STMT;
+    if (strcmp(label, "<while_stmt>") == 0)     return NODE_WHILE_STMT;
+    if (strcmp(label, "<condition>") == 0)      return NODE_CONDITION;
+    if (strcmp(label, "<expression>") == 0)     return NODE_EXPRESSION;
+    if (strcmp(label, "<or_expr>") == 0)        return NODE_OR_EXPR;
+    if (strcmp(label, "<and_expr>") == 0)       return NODE_AND_EXPR;
+    if (strcmp(label, "<rel_expr>") == 0)       return NODE_REL_EXPR;
+    if (strcmp(label, "<add_expr>") == 0)       return NODE_ADD_EXPR;
+    if (strcmp(label, "<mul_expr>") == 0)       return NODE_MUL_EXPR;
+    if (strcmp(label, "<unary>") == 0)          return NODE_UNARY;
+    if (strcmp(label, "<power>") == 0)          return NODE_POWER;
+    if (strcmp(label, "<primary>") == 0)        return NODE_PRIMARY;
+    if (strcmp(label, "<index>") == 0)          return NODE_INDEX;
+    if (strcmp(label, "<func_call>") == 0)      return NODE_FUNC_CALL;
+    if (strcmp(label, "<terminator>") == 0)     return NODE_TERMINATOR;
+    return NODE_SYNTAX_ERROR;
+}
+
+static int addProgramNode(int progParent, EpsilonNodeKind kind, int token, int line, const char *rawLexeme) {
     int node;
+    if (programTree.count >= EPSILON_MAX_TREE_NODES) {
+        programTree.overflow = 1;
+        return -1;
+    }
+    node = programTree.count++;
+    programTree.kind[node] = kind;
+    programTree.token[node] = token;
+    programTree.line[node] = line;
+    snprintf(programTree.lexeme[node], EPSILON_TREE_LEXEME_MAX, "%s", rawLexeme != NULL ? rawLexeme : "");
+    programTree.firstChild[node] = -1;
+    programTree.lastChild[node] = -1;
+    programTree.nextSibling[node] = -1;
+    programTree.dataType[node] = TYPE_NONE;
+    programTree.symbolIndex[node] = -1;
+    if (progParent >= 0) {
+        if (programTree.firstChild[progParent] < 0) {
+            programTree.firstChild[progParent] = node;
+        } else {
+            programTree.nextSibling[programTree.lastChild[progParent]] = node;
+        }
+        programTree.lastChild[progParent] = node;
+    }
+    return node;
+}
+
+static int addNodeWithLexeme(int parent, const char *label, int token, int line, const char *rawLexeme) {
+    int node;
+    int progParent;
     if (nodeCount >= MAX_NODES) {
         treeFull = 1;
         return -1;
@@ -281,8 +350,20 @@ static int addNode(int parent, const char *label, int token) {
             nodeNextSibling[nodeLastChild[parent]] = node;
         }
         nodeLastChild[parent] = node;
+        progParent = stmtToProgramNode[parent];
+    } else {
+        progParent = programTree.root;
+    }
+    if (progParent >= 0) {
+        stmtToProgramNode[node] = addProgramNode(progParent, nodeKindFromLabel(label, token), token, line, rawLexeme);
+    } else {
+        stmtToProgramNode[node] = -1;
     }
     return node;
+}
+
+static int addNode(int parent, const char *label, int token) {
+    return addNodeWithLexeme(parent, label, token, tokenLine, "");
 }
 
 static int matchToken(int parent) {
@@ -293,7 +374,7 @@ static int matchToken(int parent) {
     } else {
         snprintf(label, LABEL_MAX, "%s '%.60s'", epsilon_token_names[tokenType], lexeme);
     }
-    node = addNode(parent, label, tokenType);
+    node = addNodeWithLexeme(parent, label, tokenType, tokenLine, lexeme);
     if (tokenType == TOKEN_LEFT_PARENTHESIS || tokenType == TOKEN_LEFT_BRACKET) {
         groupDepth++;
     }
@@ -1030,6 +1111,13 @@ static void resetParserState(void) {
     offendingIsName = 0;
     missingBraceReported = 0;
     statementHasError = 0;
+    programTree.count = 0;
+    programTree.overflow = 0;
+    programTree.root = addProgramNode(-1, NODE_PROGRAM, -1, 1, "");
+}
+
+EpsilonParseTree *epsilon_get_parse_tree(void) {
+    return &programTree;
 }
 
 int epsilon_parse_file(const char *symbol_table_path) {
