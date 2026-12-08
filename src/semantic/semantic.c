@@ -1421,14 +1421,14 @@ static void printSymbolTable(void) {
     int i;
 
     emitOutput("=== SEMANTIC SYMBOL TABLE ===\n");
-    emitOutput("Name                 | Type       | Value                          | Line | Init | Used\n");
-    emitOutput("---------------------+------------+--------------------------------+------+------+-----\n");
+    emitOutput("Name                 | Type       | Value                          | DeclLine | Init | Used\n");
+    emitOutput("---------------------+------------+--------------------------------+----------+------+-----\n");
     if (symbolCount == 0) {
         emitOutput("(empty)\n");
     } else {
         for (i = 0; i < symbolCount; i++) {
             snprintf(lineBuf, sizeof lineBuf,
-                     "%-20s | %-10s | %-30.30s | %4d | %-4s | %-4s\n",
+                     "%-20s | %-10s | %-30.30s | %8d | %-4s | %-4s\n",
                      symbolTable[i].name,
                      epsilon_type_name(symbolTable[i].type),
                      symbolTable[i].value,

@@ -68,6 +68,11 @@ if(BUILD_TESTING)
                 --suite parser --build-dir $<TARGET_FILE_DIR:epsilon>
     )
     add_test(
+        NAME semantic
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_tests.py
+                --suite semantic --build-dir $<TARGET_FILE_DIR:epsilon>
+    )
+    add_test(
         NAME cli
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_tests.py
                 --suite cli --build-dir $<TARGET_FILE_DIR:epsilon>

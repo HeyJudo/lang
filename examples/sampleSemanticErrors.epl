@@ -1,0 +1,61 @@
+# Comprehensive semantic error & warning showcase (0 lexical/syntax errors)
+
+# Section 1: Declaration errors & warnings (Rubric 7)
+integer a = "hi"
+boolean b = 3
+integer c = missing_init + 1
+decimal a = 2.5
+integer unused_var = 10
+integer uninit_x
+decimal d = 1.5
+string s = "ok"
+vector v = [1, 2, 3]
+
+# Section 2: Input errors (Rubric 2)
+input(v)
+input(missing_in)
+
+# Section 3: Output errors (Rubric 3)
+print("Total: " + a)
+print(mean(a))
+print(missing_out)
+
+# Section 4: Assignment errors (Rubric 4)
+a = "five"
+a = d
+a += 0.5
+a /= 2
+s += 1
+v += "bad"
+missing_assign = 5
+
+# Section 5: Condition errors (Rubric 5)
+if a {
+    print("bad cond")
+}
+if s > 5 {
+    print("bad rel")
+}
+if missing_cond > 1 {
+    print("undeclared cond")
+}
+
+# Section 6: Iterative errors (Rubric 6)
+while a + 1 {
+    print("bad while")
+}
+while missing_loop < 5 {
+    print("undeclared while")
+}
+
+# Section 7: Additional semantic errors & warnings (Rubric 8)
+d = 10 / 0
+a = 5 // 0
+a = 5 % 0
+d /= 0
+vector bad_vec = [1, "two"]
+print(a[0])
+print(v[1.5])
+print(not a)
+print(uninit_x)
+print(b, c, bad_vec)
