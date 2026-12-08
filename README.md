@@ -12,7 +12,7 @@ lang/
 │   ├── common/              # Shared token table & helpers
 │   ├── lexer/               # Stage 1: Hardcoded DFA lexical analyzer
 │   ├── parser/              # Stage 2: Recursive-descent syntax analyzer
-│   ├── semantic/            # Stage 3: Semantic analyzer (reserved)
+│   ├── semantic/            # Stage 3: Hardcoded top-down semantic analyzer
 │   ├── interpreter/         # Stage 4: Interpreter (reserved)
 │   └── cli/                 # Unified `epsilon` CLI driver
 ├── examples/                # Shared .epl sample programs
@@ -43,10 +43,11 @@ cmake -S . -B build -G "MinGW Makefiles"
 cmake --build build
 ```
 
-This builds three executables inside `build/`:
+This builds four executables inside `build/`:
 - `epsilon` — unified CLI
 - `epsilon-lexer` — standalone lexical analyzer
 - `epsilon-parser` — standalone syntax analyzer
+- `epsilon-semantic` — standalone semantic analyzer
 
 ## Usage
 
@@ -59,7 +60,10 @@ This builds three executables inside `build/`:
 # Run syntax analysis only (writes Parse Tree.txt next to Symbol Table.txt)
 ./build/epsilon parse "examples/Symbol Table.txt"
 
-# Run full check pipeline (lex -> parse)
+# Run semantic analysis (lex -> parse -> analyze; writes Semantic Output.txt)
+./build/epsilon analyze examples/sampleValidProgram.epl
+
+# Run full check pipeline (lex -> parse -> analyze)
 ./build/epsilon check examples/sampleValidProgram.epl
 ```
 
@@ -68,6 +72,7 @@ This builds three executables inside `build/`:
 ```bash
 ./build/epsilon-lexer examples/sampleValidProgram.epl
 ./build/epsilon-parser "examples/Symbol Table.txt"
+./build/epsilon-semantic examples/sampleValidProgram.epl
 ```
 
 ### Launch the Desktop IDE
@@ -87,6 +92,7 @@ Or run an individual stage's tests:
 ```bash
 ctest --test-dir build -R lexer --output-on-failure
 ctest --test-dir build -R parser --output-on-failure
+ctest --test-dir build -R semantic --output-on-failure
 ctest --test-dir build -R cli --output-on-failure
 ctest --test-dir build -R ide_trace --output-on-failure
 ```

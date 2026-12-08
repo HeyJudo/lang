@@ -31,6 +31,7 @@ add_library(epsilon_core STATIC
     src/common/token.c
     src/lexer/lexer.c
     src/parser/parser.c
+    src/semantic/semantic.c
 )
 target_include_directories(epsilon_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include
@@ -47,6 +48,9 @@ target_link_libraries(epsilon-lexer PRIVATE epsilon_core)
 add_executable(epsilon-parser src/parser/parser_main.c)
 target_link_libraries(epsilon-parser PRIVATE epsilon_core)
 
+add_executable(epsilon-semantic src/semantic/semantic_main.c)
+target_link_libraries(epsilon-semantic PRIVATE epsilon_core)
+
 add_executable(epsilon src/cli/main.c)
 target_link_libraries(epsilon PRIVATE epsilon_core)
 
@@ -62,6 +66,11 @@ if(BUILD_TESTING)
         NAME parser
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_tests.py
                 --suite parser --build-dir $<TARGET_FILE_DIR:epsilon>
+    )
+    add_test(
+        NAME semantic
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_tests.py
+                --suite semantic --build-dir $<TARGET_FILE_DIR:epsilon>
     )
     add_test(
         NAME cli

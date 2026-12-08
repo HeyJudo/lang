@@ -112,6 +112,120 @@ def test_parser(build_dir: Path):
     print("parser suite ok")
 
 
+def test_semantic(build_dir: Path):
+    semantic = exe_path(build_dir, "epsilon-semantic")
+
+    # 1. Valid program accepted with 0 semantic errors and expected warnings
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_path = Path(tmp)
+        sample = copy_sample("sampleValidProgram.epl", tmp_path)
+        res = run_cmd([semantic, sample], tmp_path)
+        assert res.returncode == 0, f"Expected exit 0, got {res.returncode}\n{res.stdout}\n{res.stderr}"
+        assert "0 semantic error(s)" in res.stdout, res.stdout
+        assert "The program is accepted." in res.stdout, res.stdout
+        out_file = tmp_path / "Semantic Output.txt"
+        assert out_file.exists(), "Semantic Output.txt was not created"
+        content = out_file.read_text(encoding="utf-8")
+        assert "=== SEMANTIC SYMBOL TABLE ===" in content
+        assert "=== SYMBOL TABLE CHANGES ===" in content
+        assert "Warning on line 40: variable 'j' used before being assigned a value." in content
+        assert "Warning on line 9: variable 'z' is declared but never used." in content
+
+    # 2. Comprehensive semantic error sample rejected with all expected categories
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_path = Path(tmp)
+        sample = copy_sample("sampleSemanticErrors.epl", tmp_path)
+        res = run_cmd([semantic, sample], tmp_path)
+        assert res.returncode == 1, f"Expected exit 1, got {res.returncode}\n{res.stdout}"
+        assert "The program is rejected." in res.stdout
+        out_file = tmp_path / "Semantic Output.txt"
+        assert out_file.exists(), "Semantic Output.txt was not created on error sample"
+        content = out_file.read_text(encoding="utf-8")
+        expected_lines = [
+            "Semantic error on line 4: cannot initialize integer variable 'a' with string.",
+            "Semantic error on line 5: cannot initialize boolean variable 'b' with integer.",
+            "Semantic error on line 6: variable 'missing_init' is not declared.",
+            "Semantic error on line 7: variable 'a' is already declared on line 4.",
+            "Semantic error on line 15: cannot read input into vector variable 'v'.",
+            "Semantic error on line 16: variable 'missing_in' is not declared.",
+            "Semantic error on line 19: operator '+' cannot be applied to string and integer.",
+            "Semantic error on line 20: function 'mean' expects a vector argument, got integer.",
+            "Semantic error on line 21: variable 'missing_out' is not declared.",
+            "Semantic error on line 24: cannot assign string to integer variable 'a'.",
+            "Semantic error on line 25: cannot assign decimal to integer variable 'a'.",
+            "Semantic error on line 26: cannot assign decimal to integer variable 'a'.",
+            "Semantic error on line 27: cannot assign decimal to integer variable 'a'.",
+            "Semantic error on line 28: operator '+=' cannot be applied to string variable 's'.",
+            "Semantic error on line 29: operator '+=' requires numeric operand for vector variable 'v', got string.",
+            "Semantic error on line 30: variable 'missing_assign' is not declared.",
+            "Semantic error on line 33: condition in 'if' statement must be boolean, got integer.",
+            "Semantic error on line 36: operator '>' cannot be applied to string and integer.",
+            "Semantic error on line 39: variable 'missing_cond' is not declared.",
+            "Semantic error on line 44: condition in 'while' statement must be boolean, got integer.",
+            "Semantic error on line 47: variable 'missing_loop' is not declared.",
+            "Semantic error on line 52: division by zero.",
+            "Semantic error on line 53: division by zero.",
+            "Semantic error on line 54: division by zero.",
+            "Semantic error on line 55: division by zero.",
+            "Semantic error on line 56: vector element must be numeric, got string.",
+            "Semantic error on line 57: cannot index non-vector variable 'a' of type integer.",
+            "Semantic error on line 58: vector index must be integer, got decimal.",
+            "Semantic error on line 59: unary operator 'not' cannot be applied to integer.",
+            "Warning on line 8: variable 'unused_var' is declared but never used.",
+            "Warning on line 60: variable 'uninit_x' used before being assigned a value.",
+        ]
+        for msg in expected_lines:
+            assert msg in content, f"Missing expected diagnostic:\n  {msg}\nFull output:\n{content}"
+
+    # 3. Focused ADR & error-recovery edge cases
+    cases = [
+        (
+            "widening_vectors_and_chained_relop",
+            "integer x = 5\n"
+            "decimal y = x / 2\n"
+            "integer q = x // 2\n"
+            "vector w = [1, 2.5]\n"
+            "w += 3\n"
+            "if 0 <= x <= 10 {\n"
+            "    print(y, q, w[0], w[0:1], w[])\n"
+            "}\n",
+            0,
+            ["0 semantic error(s), 0 warning(s) found. The program is accepted."],
+            [],
+        ),
+        (
+            "string_plus_rejected_and_poison_no_cascade",
+            "integer a = \"hi\" + \"there\"\n"
+            "print(a)\n",
+            1,
+            ["Semantic error on line 1: operator '+' cannot be applied to string and string."],
+            ["cannot initialize integer variable 'a'"],
+        ),
+        (
+            "undeclared_then_declared_no_fake_double_decl",
+            "print(z)\n"
+            "integer z = 1\n"
+            "print(z)\n",
+            1,
+            ["Semantic error on line 1: variable 'z' is not declared."],
+            ["already declared"],
+        ),
+    ]
+    for name, source, expected_rc, must_contain, must_not_contain in cases:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            src = tmp_path / f"{name}.epl"
+            src.write_text(source, encoding="utf-8")
+            res = run_cmd([semantic, src], tmp_path)
+            assert res.returncode == expected_rc, f"[{name}] expected {expected_rc}, got {res.returncode}\n{res.stdout}"
+            for needle in must_contain:
+                assert needle in res.stdout, f"[{name}] missing {needle!r}\n{res.stdout}"
+            for forbidden in must_not_contain:
+                assert forbidden not in res.stdout, f"[{name}] unexpected {forbidden!r}\n{res.stdout}"
+
+    print("semantic suite ok")
+
+
 def test_cli(build_dir: Path):
     cli = exe_path(build_dir, "epsilon")
 
@@ -141,17 +255,29 @@ def test_cli(build_dir: Path):
         r_check = run_cmd([cli, "check", sample], tmp_path)
         assert r_check.returncode == 0, r_check.stdout
         assert "No lexical error found." in r_check.stdout
+        assert "0 semantic error(s)" in r_check.stdout
         assert "The program is accepted." in r_check.stdout
         assert (tmp_path / "Symbol Table.txt").exists()
         assert (tmp_path / "Parse Tree.txt").exists()
+        assert (tmp_path / "Semantic Output.txt").exists()
 
-    # Pipeline subcommand: check on syntax error program fails with exit 1
+    # Pipeline subcommand: check on syntax error program fails with exit 1 and skips semantic stage
     with tempfile.TemporaryDirectory() as tmp:
         tmp_path = Path(tmp)
         sample = copy_sample("sampleSyntaxErrors.epl", tmp_path)
         r_check = run_cmd([cli, "check", sample], tmp_path)
         assert r_check.returncode == 1
         assert "The program is rejected." in r_check.stdout
+        assert not (tmp_path / "Semantic Output.txt").exists()
+
+    # Pipeline subcommand: check on semantic error program fails with exit 1
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_path = Path(tmp)
+        sample = copy_sample("sampleSemanticErrors.epl", tmp_path)
+        r_check = run_cmd([cli, "check", sample], tmp_path)
+        assert r_check.returncode == 1
+        assert "The program is rejected." in r_check.stdout
+        assert (tmp_path / "Semantic Output.txt").exists()
 
     # Pipeline subcommand: check on lexical error program fails with exit 1
     with tempfile.TemporaryDirectory() as tmp:
@@ -161,24 +287,33 @@ def test_cli(build_dir: Path):
         assert r_check.returncode == 1
         assert "lexical error(s) found." in r_check.stdout
 
-    # Reserved future stages exit 2 cleanly
-    for subcmd in ("analyze", "run"):
-        res = run_cmd([cli, subcmd, EXAMPLES / "sampleValidProgram.epl"], build_dir)
-        assert res.returncode == 2, f"Expected exit 2 for {subcmd}, got {res.returncode}"
-        assert "not implemented yet" in res.stderr.lower()
+    # Pipeline subcommand: analyze on valid program
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_path = Path(tmp)
+        sample = copy_sample("sampleValidProgram.epl", tmp_path)
+        r_analyze = run_cmd([cli, "analyze", sample], tmp_path)
+        assert r_analyze.returncode == 0, r_analyze.stdout
+        assert "0 semantic error(s)" in r_analyze.stdout
+        assert (tmp_path / "Semantic Output.txt").exists()
+
+    # Reserved future stage exits 2 cleanly
+    res = run_cmd([cli, "run", EXAMPLES / "sampleValidProgram.epl"], build_dir)
+    assert res.returncode == 2, f"Expected exit 2 for run, got {res.returncode}"
+    assert "not implemented yet" in res.stderr.lower()
 
     print("cli suite ok")
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--suite", choices=("lexer", "parser", "cli", "all"), default="all")
+    ap.add_argument("--suite", choices=("lexer", "parser", "semantic", "cli", "all"), default="all")
     ap.add_argument("--build-dir", type=Path, default=REPO_ROOT / "build")
     args = ap.parse_args()
 
     suites = {
         "lexer": test_lexer,
         "parser": test_parser,
+        "semantic": test_semantic,
         "cli": test_cli,
     }
     if args.suite == "all":

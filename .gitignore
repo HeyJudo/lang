@@ -11,6 +11,7 @@ build/
 # Generated compiler artifacts
 Symbol Table.txt
 Parse Tree.txt
+Semantic Output.txt
 
 # Python & IDE packaging
 __pycache__/

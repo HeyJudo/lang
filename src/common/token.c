@@ -1,4 +1,5 @@
 #include "epsilon/token.h"
+#include "epsilon/parse_tree.h"
 #include <string.h>
 
 const char *const epsilon_token_names[TOKEN_TYPE_COUNT] = {
@@ -79,4 +80,18 @@ int epsilon_token_from_name(const char *name) {
         }
     }
     return -1;
+}
+
+const char *epsilon_type_name(EpsilonType type) {
+    switch (type) {
+    case TYPE_INTEGER:   return "integer";
+    case TYPE_DECIMAL:   return "decimal";
+    case TYPE_CHARACTER: return "character";
+    case TYPE_STRING:    return "string";
+    case TYPE_BOOLEAN:   return "boolean";
+    case TYPE_VECTOR:    return "vector";
+    case TYPE_ERROR:     return "error";
+    case TYPE_NONE:
+    default:             return "none";
+    }
 }

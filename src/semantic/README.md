@@ -1,17 +1,26 @@
-# Semantic Analyzer (Stage 3 — Reserved)
+# Semantic Analyzer (Stage 3 — Implemented)
 
-This directory is reserved for the upcoming **Epsilon Semantic Analyzer**.
+Hardcoded, single-pass, top-down **Epsilon Semantic Analyzer** (`src/semantic/semantic.c`) implementing syntax-directed static semantic checking over the parser's retained concrete parse tree (`include/epsilon/parse_tree.h`), grounded in Robert W. Sebesta's *Concepts of Programming Languages* (12th ed.) and the course checking guide (`PPL.pdf` §7.0).
 
-## Planned Responsibilities
-- Scope & symbol table management (declarations, re-declarations, undeclared identifiers)
-- Type checking across expressions, assignments (`=`, `+=`, `-=`, `*=`, `/=`, `%=`, `^=`), vector indexing, and built-in statistical functions (`mean`, `median`, `mode`, `variance`)
-- Control-flow condition validation (`if` / `elif` / `while` boolean conditions)
-- Structured semantic diagnostics with line numbers
+## Implemented Capabilities
+- **Flat global Symbol Table (`SymbolEntry symbolTable[]`) & Change Log (`SymbolChange symbolChanges[]`):** Tracks `Name`, `Type`, `Value`, `Line Declared`, `Initialized`, and `Used`, plus a before/after change log for declarations, inputs, assignments, and compound assignments.
+- **Hardcoded Type Compatibility Tables:** Explicit `static const` C lookup tables for binary operators (including `/` → `decimal`, `//` & `%`, numeric-only `+`), unary operators (`-`, `not`), assignment widening (`integer → decimal`), scalar compound-assignment narrowing checks, vector element-wise compound broadcast (`+=`, `-=`, `*=`, `/=`, `%=`, `^=`), vector indexing/slicing (`v[i] → decimal`, `v[a:b]` & `v[] → vector`), and statistical built-ins (`mean`, `median`, `mode`, `variance`).
+- **1-to-1 Production Coverage:** One explicit `check_*()` function per Chapter 3 EBNF production (including explicit `check_terminator()` no-op).
+- **Diagnostics & Recovery:** Statement continuation, `TYPE_ERROR` poison propagation, separate `reportedUndeclared[]` suppression, original-entry retention on double declarations, constant division-by-zero checks, non-blocking use-before-assignment & unused-variable warnings, and line-sorted output to `stdout` and `Semantic Output.txt`.
 
-## Integration Points
-When implementing Stage 3:
-1. Add public headers under `include/epsilon/` (e.g., `ast.h` and `semantic.h`).
-2. Add source files here (`src/semantic/*.c`) and register them in `epsilon_core` inside `CMakeLists.txt`.
-3. Optionally add a standalone entrypoint `src/semantic/semantic_main.c` (`epsilon-semantic`).
-4. Wire `epsilon analyze <file.epl>` and chain semantic checking into `epsilon check <file.epl>` inside `src/cli/main.c`.
-5. Add a `semantic` test suite in `tests/run_tests.py` and register it with `CTest`.
+## Usage
+```powershell
+# Unified CLI
+./build/epsilon analyze examples/sampleValidProgram.epl
+./build/epsilon check examples/sampleValidProgram.epl
+
+# Standalone Stage 3 binary
+./build/epsilon-semantic examples/sampleValidProgram.epl
+
+# Automated Stage 3 test suite
+ctest --test-dir build -R semantic --output-on-failure
+```
+
+## Design References
+- [Architecture Decisions (`lang/docs/decisions.md`)](../../docs/decisions.md)
+- [Sebesta E12 & Course Rubric Research (`lang/docs/research-references.md`)](../../docs/research-references.md)

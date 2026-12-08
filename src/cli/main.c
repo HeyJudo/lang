@@ -1,5 +1,6 @@
 #include "epsilon/lexer.h"
 #include "epsilon/parser.h"
+#include "epsilon/semantic.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -11,11 +12,38 @@ static void print_usage(const char *program) {
     printf("Commands:\n");
     printf("  lex <file.epl>              Run lexical analysis (writes Symbol Table.txt)\n");
     printf("  parse <Symbol Table.txt>    Run syntax analysis (writes Parse Tree.txt)\n");
-    printf("  check <file.epl>            Run lex -> parse pipeline\n");
-    printf("  analyze <file.epl>          Run semantic analysis (not yet implemented)\n");
+    printf("  analyze <file.epl>          Run semantic analysis (writes Semantic Output.txt)\n");
+    printf("  check <file.epl>            Run lex -> parse -> analyze pipeline\n");
     printf("  run <file.epl>              Run interpreter (not yet implemented)\n");
     printf("  --help, -h                  Show this help message\n");
     printf("  --version, -v               Show version\n");
+}
+
+static int run_semantic_pipeline(const char *source_path) {
+    char table_path[EPSILON_PATH_MAX];
+    char semantic_path[EPSILON_PATH_MAX];
+    int lex_rc;
+    int parse_rc;
+    int sem_rc;
+
+    lex_rc = epsilon_lex_file(source_path);
+    if (lex_rc < 0) {
+        return 1;
+    }
+    if (epsilon_make_symbol_table_path(source_path, table_path, sizeof table_path) != 0) {
+        fprintf(stderr, "Error: symbol table path is too long.\n");
+        return 1;
+    }
+    parse_rc = epsilon_parse_file(table_path);
+    if (lex_rc != 0 || parse_rc != 0) {
+        return 1;
+    }
+    if (epsilon_make_semantic_output_path(source_path, semantic_path, sizeof semantic_path) != 0) {
+        fprintf(stderr, "Error: semantic output path is too long.\n");
+        return 1;
+    }
+    sem_rc = epsilon_analyze_tree(epsilon_get_parse_tree(), semantic_path);
+    return sem_rc == 0 ? 0 : 1;
 }
 
 int main(int argc, char *argv[]) {
@@ -49,27 +77,18 @@ int main(int argc, char *argv[]) {
         return epsilon_parse_file(argv[2]) != 0 ? 1 : 0;
     }
     if (strcmp(cmd, "check") == 0) {
-        char table_path[EPSILON_PATH_MAX];
-        int lex_rc;
-        int parse_rc;
         if (argc < 3) {
             fprintf(stderr, "Usage: %s check <file.epl>\n", argv[0]);
             return 1;
         }
-        lex_rc = epsilon_lex_file(argv[2]);
-        if (lex_rc < 0) {
-            return 1;
-        }
-        if (epsilon_make_symbol_table_path(argv[2], table_path, sizeof table_path) != 0) {
-            fprintf(stderr, "Error: symbol table path is too long.\n");
-            return 1;
-        }
-        parse_rc = epsilon_parse_file(table_path);
-        return (lex_rc == 0 && parse_rc == 0) ? 0 : 1;
+        return run_semantic_pipeline(argv[2]);
     }
     if (strcmp(cmd, "analyze") == 0) {
-        fprintf(stderr, "Semantic analyzer is not implemented yet.\n");
-        return 2;
+        if (argc < 3) {
+            fprintf(stderr, "Usage: %s analyze <file.epl>\n", argv[0]);
+            return 1;
+        }
+        return run_semantic_pipeline(argv[2]);
     }
     if (strcmp(cmd, "run") == 0) {
         fprintf(stderr, "Interpreter is not implemented yet.\n");
