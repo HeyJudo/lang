@@ -29,13 +29,19 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 
 add_library(epsilon_core STATIC
     src/common/token.c
+    src/common/console.c
     src/lexer/lexer.c
     src/parser/parser.c
     src/semantic/semantic.c
+    src/interpreter/interpreter.c
 )
 target_include_directories(epsilon_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
+if(UNIX)
+    # the interpreter uses floor(), fmod() and pow() from the math library
+    target_link_libraries(epsilon_core PUBLIC m)
+endif()
 if(MSVC)
     target_compile_options(epsilon_core PRIVATE /W4)
 else()
@@ -71,6 +77,11 @@ if(BUILD_TESTING)
         NAME semantic
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_tests.py
                 --suite semantic --build-dir $<TARGET_FILE_DIR:epsilon>
+    )
+    add_test(
+        NAME interpreter
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_tests.py
+                --suite interpreter --build-dir $<TARGET_FILE_DIR:epsilon>
     )
     add_test(
         NAME cli

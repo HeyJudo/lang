@@ -1,6 +1,6 @@
 # Epsilon Programming Language (`lang`)
 
-Unified repository for the **Epsilon (`.epl`)** programming language toolchain, combining the lexical analyzer, syntax analyzer, desktop IDE, shared example programs, automated tests, and reserved module slots for the upcoming semantic analyzer and interpreter.
+Unified repository for the **Epsilon (`.epl`)** programming language toolchain, combining the lexical analyzer, syntax analyzer, semantic analyzer, interpreter, desktop IDE, shared example programs and automated tests.
 
 ## Repository Layout
 
@@ -13,7 +13,7 @@ lang/
 │   ├── lexer/               # Stage 1: Hardcoded DFA lexical analyzer
 │   ├── parser/              # Stage 2: Recursive-descent syntax analyzer
 │   ├── semantic/            # Stage 3: Hardcoded top-down semantic analyzer
-│   ├── interpreter/         # Stage 4: Interpreter (reserved)
+│   ├── interpreter/         # Stage 4: Tree-walking interpreter
 │   └── cli/                 # Unified `epsilon` CLI driver
 ├── examples/                # Shared .epl sample programs
 ├── tests/                   # Automated regression & IDE trace tests
@@ -65,6 +65,9 @@ This builds four executables inside `build/`:
 
 # Run full check pipeline (lex -> parse -> analyze)
 ./build/epsilon check examples/sampleValidProgram.epl
+
+# Check the program and, if it has no errors, run it (reads input from the keyboard)
+./build/epsilon run examples/sampleValidProgram.epl
 ```
 
 ### Run Standalone Stage Binaries
@@ -93,11 +96,13 @@ Or run an individual stage's tests:
 ctest --test-dir build -R lexer --output-on-failure
 ctest --test-dir build -R parser --output-on-failure
 ctest --test-dir build -R semantic --output-on-failure
+ctest --test-dir build -R interpreter --output-on-failure
 ctest --test-dir build -R cli --output-on-failure
 ctest --test-dir build -R ide_trace --output-on-failure
 ```
 
 ## Documentation
 
-- [Architecture & Adding Stages 3 & 4](docs/architecture.md)
+- [Architecture](docs/architecture.md)
+- [Design decisions (ADR-001 to ADR-012)](docs/decisions.md)
 - [Epsilon IDE Trace Mode Design](docs/trace-mode-design.md)

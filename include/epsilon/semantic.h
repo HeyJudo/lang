@@ -29,30 +29,14 @@ typedef enum {
     SEM_UNARY_COUNT
 } SemUnaryOp;
 
-/*
- * Hardcoded Type Compatibility Table lookups (ADRs 003-007).
- * Return TYPE_ERROR when an operand combination is invalid.
- */
 EpsilonType epsilon_binary_result_type(SemBinaryOp op, EpsilonType left, EpsilonType right);
 EpsilonType epsilon_unary_result_type(SemUnaryOp op, EpsilonType operand);
 int epsilon_can_assign(EpsilonType target, EpsilonType value);
 
-/*
- * Builds "<folder-of-source>/Semantic Output.txt" into out.
- * Returns 0 on success, -1 if arguments are invalid or out_size is too small.
- */
 int epsilon_make_semantic_output_path(const char *source_path, char *out, size_t out_size);
 
-/*
- * Performs static semantic analysis over the parser's retained parse tree,
- * decorating tree->dataType[] and tree->symbolIndex[], printing the report
- * to stdout, and writing "Semantic Output.txt" to output_path (when non-NULL).
- *
- * Returns:
- *   0  when the program is accepted (0 semantic errors; warnings allowed)
- *   1  when the program is rejected (>= 1 semantic errors)
- *  -1  on invalid input or I/O error
- */
+void epsilon_remove_stale_semantic_output(const char *source_path);
+
 int epsilon_analyze_tree(EpsilonParseTree *tree, const char *output_path);
 
 #endif

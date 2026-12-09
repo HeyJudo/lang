@@ -33,6 +33,7 @@ typedef struct {
 } dfaState;
 
 static const dfaState dfa[STATE_COUNT] = {
+
     [0] = { TOKEN_ERROR, { 1, 113, 0 }, {
         ['\n'] = 158, ['"'] = 142, ['#'] = 150, ['%'] = 125, ['\''] = 139, ['('] = 147, [')'] = 148, ['*'] = 120,
         ['+'] = 116, [','] = 138, ['-'] = 118, ['/'] = 122, [':'] = 137, ['<'] = 133, ['='] = 129, ['>'] = 135,
@@ -40,6 +41,7 @@ static const dfaState dfa[STATE_COUNT] = {
         ['f'] = 34, ['i'] = 42, ['l'] = 53, ['m'] = 56, ['n'] = 67, ['o'] = 70, ['p'] = 73, ['s'] = 78,
         ['t'] = 84, ['u'] = 90, ['v'] = 95, ['w'] = 108, ['{'] = 145, ['}'] = 146
     } },
+
     [1] = { TOKEN_IDENTIFIER, { 1, 1, 0 }, { 0 } },
 
     [2] = { TOKEN_IDENTIFIER, { 1, 1, 0 }, { ['n'] = 3 } },
@@ -173,20 +175,25 @@ static const dfaState dfa[STATE_COUNT] = {
     [128] = { TOKEN_EXPONENT_ASSIGN, { 0, 0, 0 }, { 0 } },
     [129] = { TOKEN_ASSIGN, { 0, 0, 0 }, { ['='] = 130 } },
     [130] = { TOKEN_EQUAL, { 0, 0, 0 }, { 0 } },
+
     [131] = { TOKEN_LEFT_BRACKET, { 0, 0, 0 }, { 0 } },
+
     [133] = { TOKEN_LESS_THAN, { 0, 0, 0 }, { ['='] = 134 } },
     [134] = { TOKEN_LESS_THAN_OR_EQUAL, { 0, 0, 0 }, { 0 } },
     [135] = { TOKEN_GREATER_THAN, { 0, 0, 0 }, { ['='] = 136 } },
     [136] = { TOKEN_GREATER_THAN_OR_EQUAL, { 0, 0, 0 }, { 0 } },
+
     [137] = { TOKEN_COLON, { 0, 0, 0 }, { 0 } },
     [138] = { TOKEN_COMMA, { 0, 0, 0 }, { 0 } },
 
     [139] = { TOKEN_ERROR, { 140, 140, 140 }, { ['\n'] = STOP, ['\r'] = STOP, ['\''] = 159 } },
     [140] = { TOKEN_ERROR, { 160, 160, 160 }, { ['\n'] = STOP, ['\r'] = STOP, ['\''] = 141 } },
     [141] = { TOKEN_CHARACTER_LITERAL, { 0, 0, 0 }, { 0 } },
+
     [142] = { TOKEN_ERROR, { 143, 143, 143 }, { ['\n'] = STOP, ['\r'] = STOP, ['"'] = 144 } },
     [143] = { TOKEN_ERROR, { 143, 143, 143 }, { ['\n'] = STOP, ['\r'] = STOP, ['"'] = 144 } },
     [144] = { TOKEN_STRING_LITERAL, { 0, 0, 0 }, { 0 } },
+
     [145] = { TOKEN_LEFT_BRACE, { 0, 0, 0 }, { 0 } },
     [146] = { TOKEN_RIGHT_BRACE, { 0, 0, 0 }, { 0 } },
     [147] = { TOKEN_LEFT_PARENTHESIS, { 0, 0, 0 }, { 0 } },
@@ -200,6 +207,7 @@ static const dfaState dfa[STATE_COUNT] = {
     [155] = { TOKEN_ERROR, { 155, 155, 155 }, { ['*'] = 156 } },
     [156] = { TOKEN_ERROR, { 155, 155, 155 }, { ['*'] = 156, ['/'] = 157 } },
     [157] = { TOKEN_BLOCK_COMMENT, { 0, 0, 0 }, { 0 } },
+
     [158] = { TOKEN_NEWLINE, { 0, 0, 0 }, { ['\t'] = 158, ['\n'] = 158, ['\v'] = 158, ['\f'] = 158, ['\r'] = 158, [' '] = 158 } },
 
     [159] = { TOKEN_ERROR, { 0, 0, 0 }, { 0 } },
@@ -207,6 +215,7 @@ static const dfaState dfa[STATE_COUNT] = {
     [161] = { TOKEN_ERROR, { 0, 0, 0 }, { 0 } },
 
     [162] = { TOKEN_ERROR, { 162, 162, 0 }, { 0 } },
+
     [163] = { TOKEN_NOT_EQUAL, { 0, 0, 0 }, { 0 } },
 };
 
@@ -278,6 +287,42 @@ static int getNextState(int state) {
     return next;
 }
 
+static void checkTokenLimits(void) {
+    static const char maxInteger[] = "9223372036854775807";
+    const int maxDigits = 19;
+
+    if (lexLen > EPSILON_LEXEME_MAX - 1) {
+        nextToken = TOKEN_ERROR;
+        errorMessage = "Token is longer than 127 characters!";
+    } else if (nextToken == TOKEN_IDENTIFIER && lexLen > EPSILON_IDENT_MAX) {
+        nextToken = TOKEN_ERROR;
+        errorMessage = "Identifier is longer than 63 characters!";
+    } else if (nextToken == TOKEN_INTEGER_LITERAL) {
+        int start = 0;
+        int digits;
+        int tooBig = 0;
+
+        while (start < lexLen - 1 && lexeme[start] == '0') {
+            start++;
+        }
+        digits = lexLen - start;
+        if (digits > maxDigits) {
+            tooBig = 1;
+        } else if (digits == maxDigits) {
+            for (int i = 0; i < maxDigits; i++) {
+                if (lexeme[start + i] != maxInteger[i]) {
+                    tooBig = lexeme[start + i] > maxInteger[i];
+                    break;
+                }
+            }
+        }
+        if (tooBig) {
+            nextToken = TOKEN_ERROR;
+            errorMessage = "Integer literal is too large (maximum 9223372036854775807)!";
+        }
+    }
+}
+
 static int lex(void) {
     int state = START;
     int next;
@@ -291,10 +336,12 @@ static int lex(void) {
         nextToken = TOKEN_END_OF_FILE;
         return nextToken;
     }
+
     while ((next = getNextState(state)) > 0) {
         state = next;
         addChar();
     }
+
     if (state == START) {
         addChar();
         nextToken = TOKEN_ERROR;
@@ -303,6 +350,8 @@ static int lex(void) {
         nextToken = dfa[state].token;
         if (nextToken == TOKEN_ERROR) {
             errorMessage = stateErrorMessage[state];
+        } else {
+            checkTokenLimits();
         }
     }
     return nextToken;

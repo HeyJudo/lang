@@ -1,8 +1,11 @@
 #ifndef EPSILON_PARSE_TREE_H
 #define EPSILON_PARSE_TREE_H
 
-#define EPSILON_MAX_TREE_NODES 65536
-#define EPSILON_TREE_LEXEME_MAX 128
+#include "epsilon/token.h"
+
+#define EPSILON_MAX_SYMBOLS 4096
+#define EPSILON_MAX_TREE_NODES 262144
+#define EPSILON_TREE_LEXEME_MAX EPSILON_LEXEME_MAX
 
 typedef enum {
     NODE_TOKEN = 0,
@@ -63,7 +66,7 @@ typedef struct {
     int firstChild[EPSILON_MAX_TREE_NODES];
     int lastChild[EPSILON_MAX_TREE_NODES];
     int nextSibling[EPSILON_MAX_TREE_NODES];
-    /* Stage 3 semantic decoration arrays (Sebesta Ch. 3 §3.4) */
+
     int dataType[EPSILON_MAX_TREE_NODES];
     int symbolIndex[EPSILON_MAX_TREE_NODES];
 } EpsilonParseTree;
