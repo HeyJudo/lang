@@ -4,14 +4,10 @@
 #include <stdio.h>
 #include <string.h>
 
-#ifdef _WIN32
-__declspec(dllimport) int __stdcall SetConsoleOutputCP(unsigned int codePage);
-#endif
-
-#define SEM_MAX_SYMBOLS     1024
-#define SEM_NAME_MAX        64
+#define SEM_MAX_SYMBOLS     EPSILON_MAX_SYMBOLS
+#define SEM_NAME_MAX        (EPSILON_IDENT_MAX + 1)
 #define SEM_VALUE_MAX       128
-#define SEM_MAX_SNAPSHOTS   4096
+#define SEM_MAX_SNAPSHOTS   20000
 #define SEM_MAX_UNDECLARED  512
 #define SEM_MAX_DIAGNOSTICS 500
 #define SEM_MESSAGE_MAX     256
@@ -39,10 +35,6 @@ typedef struct {
     char text[SEM_MESSAGE_MAX];
 } DiagnosticEntry;
 
-/* ============================================================================
- * Hardcoded Type Compatibility Tables (Sebesta Ch. 6-7, ADRs 003-007)
- * ============================================================================ */
-
 static const EpsilonType binaryResultType[SEM_OP_COUNT][TYPE_COUNT][TYPE_COUNT] = {
     [SEM_OP_ADD] = {
         [TYPE_INTEGER] = { [TYPE_INTEGER] = TYPE_INTEGER, [TYPE_DECIMAL] = TYPE_DECIMAL },
@@ -56,12 +48,12 @@ static const EpsilonType binaryResultType[SEM_OP_COUNT][TYPE_COUNT][TYPE_COUNT] 
         [TYPE_INTEGER] = { [TYPE_INTEGER] = TYPE_INTEGER, [TYPE_DECIMAL] = TYPE_DECIMAL },
         [TYPE_DECIMAL] = { [TYPE_INTEGER] = TYPE_DECIMAL, [TYPE_DECIMAL] = TYPE_DECIMAL }
     },
-    /* ADR-004: '/' always yields decimal for any numeric pair */
+
     [SEM_OP_DIV] = {
         [TYPE_INTEGER] = { [TYPE_INTEGER] = TYPE_DECIMAL, [TYPE_DECIMAL] = TYPE_DECIMAL },
         [TYPE_DECIMAL] = { [TYPE_INTEGER] = TYPE_DECIMAL, [TYPE_DECIMAL] = TYPE_DECIMAL }
     },
-    /* ADR-004: '//' and '%' yield integer for (int, int) and decimal otherwise */
+
     [SEM_OP_FLOORDIV] = {
         [TYPE_INTEGER] = { [TYPE_INTEGER] = TYPE_INTEGER, [TYPE_DECIMAL] = TYPE_DECIMAL },
         [TYPE_DECIMAL] = { [TYPE_INTEGER] = TYPE_DECIMAL, [TYPE_DECIMAL] = TYPE_DECIMAL }
@@ -114,7 +106,6 @@ static const EpsilonType binaryResultType[SEM_OP_COUNT][TYPE_COUNT][TYPE_COUNT] 
     }
 };
 
-/* ADR-007: Unary operator compatibility table */
 static const EpsilonType unaryResultType[SEM_UNARY_COUNT][TYPE_COUNT] = {
     [SEM_UNARY_NEG] = {
         [TYPE_INTEGER] = TYPE_INTEGER,
@@ -125,7 +116,6 @@ static const EpsilonType unaryResultType[SEM_UNARY_COUNT][TYPE_COUNT] = {
     }
 };
 
-/* Assignment compatibility table: exact match + integer -> decimal widening */
 static const int canAssignTable[TYPE_COUNT][TYPE_COUNT] = {
     [TYPE_INTEGER]   = { [TYPE_INTEGER]   = 1 },
     [TYPE_DECIMAL]   = { [TYPE_DECIMAL]   = 1, [TYPE_INTEGER] = 1 },
@@ -169,18 +159,16 @@ int epsilon_can_assign(EpsilonType target, EpsilonType value) {
     return canAssignTable[target][value];
 }
 
-/* ============================================================================
- * Static Semantic Analyzer State (Fixed Arrays, Zero malloc)
- * ============================================================================ */
-
 static EpsilonParseTree *currentTree;
 static FILE *reportFile;
 
 static SymbolEntry symbolTable[SEM_MAX_SYMBOLS];
 static int symbolCount;
+static int symbolTableFullReported;
 
 static SymbolChange symbolChanges[SEM_MAX_SNAPSHOTS];
 static int snapshotCount;
+static int unlistedChangeCount;
 
 static char reportedUndeclared[SEM_MAX_UNDECLARED][SEM_NAME_MAX];
 static int undeclaredCount;
@@ -197,7 +185,9 @@ static void resetSemanticState(void) {
     currentTree = NULL;
     reportFile = NULL;
     symbolCount = 0;
+    symbolTableFullReported = 0;
     snapshotCount = 0;
+    unlistedChangeCount = 0;
     undeclaredCount = 0;
     reportedUndeclared[0][0] = '\0';
     errorCount = 0;
@@ -252,10 +242,6 @@ static void sortDiagnosticsByLine(DiagnosticEntry *list, int count) {
     }
 }
 
-/* ============================================================================
- * Symbol Table Lookup & Undeclared Tracking Helpers
- * ============================================================================ */
-
 static int sym_lookup(const char *name) {
     int i;
     for (i = 0; i < symbolCount; i++) {
@@ -309,7 +295,6 @@ static int lookupVariableForRead(int identNode) {
         return -1;
     }
 
-    /* ADR-006: non-blocking warning when read before being assigned */
     if (!symbolTable[idx].initialized) {
         semanticWarning(line, "variable '%s' used before being assigned a value.", name);
     }
@@ -318,10 +303,6 @@ static int lookupVariableForRead(int identNode) {
     currentTree->symbolIndex[identNode] = idx;
     return idx;
 }
-
-/* ============================================================================
- * Expression Type Checking (Sebesta Ch. 3 §3.4 Synthesized Attributes)
- * ============================================================================ */
 
 static EpsilonType check_expression(int node);
 
@@ -408,18 +389,17 @@ static int isConstantZero(int node) {
         }
         next = currentTree->nextSibling[first];
 
-        /* Single-child pass-through wrapper (e.g. <expression> -> <or_expr> -> ...) */
         if (next < 0) {
             node = first;
             continue;
         }
-        /* Unary minus applied to a constant zero: -0 or -0.0 */
+
         if (kind == NODE_UNARY && currentTree->kind[first] == NODE_TOKEN
             && currentTree->token[first] == TOKEN_MINUS) {
             node = next;
             continue;
         }
-        /* Parenthesized constant zero: (0) or (0.0) */
+
         if (kind == NODE_PRIMARY && currentTree->kind[first] == NODE_TOKEN
             && currentTree->token[first] == TOKEN_LEFT_PARENTHESIS
             && currentTree->kind[next] == NODE_EXPRESSION) {
@@ -488,7 +468,6 @@ static EpsilonType check_index(int indexNode, EpsilonType baseType, const char *
     int indexError = 0;
     EpsilonType result;
 
-    /* Always check index/slice expressions first so inner errors are still caught */
     for (child = currentTree->firstChild[indexNode]; child >= 0; child = currentTree->nextSibling[child]) {
         if (currentTree->kind[child] == NODE_EXPRESSION) {
             EpsilonType idxType = check_expression(child);
@@ -522,7 +501,6 @@ static EpsilonType check_index(int indexNode, EpsilonType baseType, const char *
         return TYPE_ERROR;
     }
 
-    /* ADR-003: v[a:b] -> vector, v[i] -> decimal */
     result = hasColon ? TYPE_VECTOR : TYPE_DECIMAL;
     currentTree->dataType[indexNode] = result;
     return result;
@@ -585,7 +563,7 @@ static EpsilonType check_primary(int node) {
                                          currentTree->lexeme[first],
                                          currentTree->line[first]);
                 } else {
-                    /* ADR-003: empty brackets v[] -> full vector */
+
                     if (baseType == TYPE_ERROR) {
                         result = TYPE_ERROR;
                     } else if (baseType != TYPE_VECTOR) {
@@ -761,7 +739,6 @@ static EpsilonType check_rel_expr(int node) {
     hadError = (prevType == TYPE_ERROR);
     child = currentTree->nextSibling[child];
 
-    /* ADR-007: check each adjacent pair for chained relational comparisons */
     while (child >= 0) {
         int opNode = child;
         int rightNode = currentTree->nextSibling[opNode];
@@ -869,14 +846,11 @@ static void check_condition(int node, const char *kw) {
     }
 }
 
-/* ============================================================================
- * Symbol Table Write, Change Log & Static Literal Tag Helpers
- * ============================================================================ */
-
 static void recordSymbolChange(int line, const char *action, const char *name,
                                EpsilonType type, const char *beforeVal, const char *afterVal) {
     SymbolChange *sc;
     if (snapshotCount >= SEM_MAX_SNAPSHOTS) {
+        unlistedChangeCount++;
         return;
     }
     sc = &symbolChanges[snapshotCount++];
@@ -892,7 +866,12 @@ static int sym_insert(const char *name, EpsilonType type, int line,
                       int initialized, const char *initialValue) {
     int idx;
     if (symbolCount >= SEM_MAX_SYMBOLS) {
-        semanticError(line, "symbol table capacity exceeded (%d variables).", SEM_MAX_SYMBOLS);
+
+        if (!symbolTableFullReported) {
+            symbolTableFullReported = 1;
+            semanticError(line, "symbol table capacity exceeded (%d variables); "
+                                "later declarations are not checked.", SEM_MAX_SYMBOLS);
+        }
         return -1;
     }
     idx = symbolCount++;
@@ -1005,14 +984,10 @@ static void extractValueTag(int exprNode, EpsilonType exprType, char *out, size_
     }
 }
 
-/* ============================================================================
- * Statement Checkers (1-to-1 with Chapter 3 Productions — Rubric #1)
- * ============================================================================ */
-
 static void check_statement(int node);
 
 static void check_terminator(int node) {
-    /* Explicit no-op: line terminators carry no semantic action (Rubric #1). */
+
     (void)node;
 }
 
@@ -1061,7 +1036,7 @@ static void check_declarator(int node, EpsilonType declType) {
     existing = sym_lookup(name);
 
     if (existing >= 0) {
-        /* Rubric #7 & #9: report double declaration, keep original entry */
+
         semanticError(line, "variable '%s' is already declared on line %d.",
                       name, symbolTable[existing].lineDeclared);
         if (initExpr >= 0) {
@@ -1076,7 +1051,7 @@ static void check_declarator(int node, EpsilonType declType) {
 
     if (initExpr >= 0) {
         char valTag[SEM_VALUE_MAX];
-        /* Evaluate initializer BEFORE inserting so "integer x = x + 1" catches undeclared x */
+
         EpsilonType initType = check_expression(initExpr);
         if (!epsilon_can_assign(declType, initType)) {
             semanticError(line, "cannot initialize %s variable '%s' with %s.",
@@ -1281,7 +1256,6 @@ static void check_assignment(int node) {
     currentTree->dataType[identNode] = targetType;
     currentTree->symbolIndex[identNode] = idx;
 
-    /* Compound assignment reads target before writing it (ADR-006) */
     if (opTok != TOKEN_ASSIGN) {
         if (!symbolTable[idx].initialized) {
             semanticWarning(line, "variable '%s' used before being assigned a value.", name);
@@ -1294,42 +1268,56 @@ static void check_assignment(int node) {
     if (opTok == TOKEN_ASSIGN) {
         char valTag[SEM_VALUE_MAX];
         if (!epsilon_can_assign(targetType, rhsType)) {
+
             semanticError(line, "cannot assign %s to %s variable '%s'.",
                           epsilon_type_name(rhsType), epsilon_type_name(targetType), name);
+            symbolTable[idx].initialized = 1;
+        } else {
+            extractValueTag(rhsNode, rhsType, valTag, sizeof valTag);
+            sym_update(idx, line, "ASSIGN", valTag);
         }
-        extractValueTag(rhsNode, rhsType, valTag, sizeof valTag);
-        sym_update(idx, line, "ASSIGN", valTag);
     } else if (targetType == TYPE_CHARACTER || targetType == TYPE_STRING || targetType == TYPE_BOOLEAN) {
-        /* Chapter 3 p. 19 Rule 5: character, string, boolean take '=' only */
+
         semanticError(line, "operator '%s' cannot be applied to %s variable '%s'.",
                       opLex, epsilon_type_name(targetType), name);
     } else if (targetType == TYPE_VECTOR) {
-        /* ADR-003: all 6 augmented ops broadcast numeric scalar across vector */
+
         if (rhsType != TYPE_ERROR && rhsType != TYPE_INTEGER && rhsType != TYPE_DECIMAL) {
             semanticError(line, "operator '%s' requires numeric operand for vector variable '%s', got %s.",
                           opLex, name, epsilon_type_name(rhsType));
+            symbolTable[idx].initialized = 1;
         } else if ((opTok == TOKEN_DIVIDE_ASSIGN || opTok == TOKEN_MODULO_ASSIGN)
                    && rhsType != TYPE_ERROR && isConstantZero(rhsNode)) {
             semanticError(line, "division by zero.");
+            symbolTable[idx].initialized = 1;
+        } else {
+            sym_update(idx, line, "COMPOUND", "<runtime>");
         }
-        sym_update(idx, line, "COMPOUND", "<runtime>");
     } else {
-        /* Numeric scalar compound assignment: check (target op rhs) then canAssign(target, res) */
+
+        int accepted = 1;
         if (rhsType != TYPE_ERROR) {
             SemBinaryOp baseOp = compoundAssignToBinaryOp(opTok);
             EpsilonType resType = epsilon_binary_result_type(baseOp, targetType, rhsType);
             if (resType == TYPE_ERROR) {
                 semanticError(line, "operator '%s' cannot be applied to %s and %s.",
                               opLex, epsilon_type_name(targetType), epsilon_type_name(rhsType));
+                accepted = 0;
             } else if ((opTok == TOKEN_DIVIDE_ASSIGN || opTok == TOKEN_MODULO_ASSIGN)
                        && isConstantZero(rhsNode)) {
                 semanticError(line, "division by zero.");
+                accepted = 0;
             } else if (!epsilon_can_assign(targetType, resType)) {
                 semanticError(line, "cannot assign %s to %s variable '%s'.",
                               epsilon_type_name(resType), epsilon_type_name(targetType), name);
+                accepted = 0;
             }
         }
-        sym_update(idx, line, "COMPOUND", "<runtime>");
+        if (accepted) {
+            sym_update(idx, line, "COMPOUND", "<runtime>");
+        } else {
+            symbolTable[idx].initialized = 1;
+        }
     }
 
     currentTree->dataType[node] = targetType;
@@ -1412,10 +1400,6 @@ static void checkUnusedVariables(void) {
     }
 }
 
-/* ============================================================================
- * Report Printer & Public Entrypoints
- * ============================================================================ */
-
 static void printSymbolTable(void) {
     char lineBuf[512];
     int i;
@@ -1460,6 +1444,11 @@ static void printSymbolChangeLog(void) {
                      symbolChanges[i].typeName,
                      symbolChanges[i].beforeValue,
                      symbolChanges[i].afterValue);
+            emitOutput(lineBuf);
+        }
+        if (unlistedChangeCount > 0) {
+            snprintf(lineBuf, sizeof lineBuf,
+                     "(change log full: %d further changes are not listed)\n", unlistedChangeCount);
             emitOutput(lineBuf);
         }
     }
@@ -1528,12 +1517,16 @@ int epsilon_make_semantic_output_path(const char *source_path, char *out, size_t
     return 0;
 }
 
+void epsilon_remove_stale_semantic_output(const char *source_path) {
+    char path[4096];
+    if (epsilon_make_semantic_output_path(source_path, path, sizeof path) == 0) {
+        remove(path);
+    }
+}
+
 int epsilon_analyze_tree(EpsilonParseTree *tree, const char *output_path) {
     int totalErrors;
 
-#ifdef _WIN32
-    SetConsoleOutputCP(65001);
-#endif
     resetSemanticState();
 
     if (tree == NULL || tree->root < 0 || tree->root >= tree->count) {
@@ -1556,13 +1549,10 @@ int epsilon_analyze_tree(EpsilonParseTree *tree, const char *output_path) {
                       EPSILON_MAX_TREE_NODES);
     }
 
-    /* Step 1: Top-down walk over the parse tree */
     check_program(tree->root);
 
-    /* Step 2: End-of-program pass for declared-but-unused warnings */
     checkUnusedVariables();
 
-    /* Step 3: Print Symbol Table, Symbol Change Log, Diagnostics & Verdict */
     printSymbolTable();
     printSymbolChangeLog();
     printDiagnosticsAndSummary();

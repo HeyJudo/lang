@@ -1,4 +1,5 @@
-"""Automated regression tests for Epsilon lexer, parser, and unified CLI."""
+"""Automated regression tests for the Epsilon lexer, parser, semantic analyzer,
+interpreter, and unified CLI."""
 import argparse
 import os
 import shutil
@@ -8,6 +9,7 @@ import tempfile
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 EXAMPLES = REPO_ROOT / "examples"
 
 
@@ -18,10 +20,11 @@ def exe_path(build_dir: Path, name: str) -> Path:
     return path
 
 
-def run_cmd(cmd, cwd: Path):
+def run_cmd(cmd, cwd: Path, stdin: str = ""):
     return subprocess.run(
         [str(c) for c in cmd],
         cwd=str(cwd),
+        input=stdin,
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -296,17 +299,113 @@ def test_cli(build_dir: Path):
         assert "0 semantic error(s)" in r_analyze.stdout
         assert (tmp_path / "Semantic Output.txt").exists()
 
-    # Reserved future stage exits 2 cleanly
-    res = run_cmd([cli, "run", EXAMPLES / "sampleValidProgram.epl"], build_dir)
-    assert res.returncode == 2, f"Expected exit 2 for run, got {res.returncode}"
-    assert "not implemented yet" in res.stderr.lower()
+    # run: a valid program is checked and then executed
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_path = Path(tmp)
+        sample = copy_sample("sampleValidProgram.epl", tmp_path)
+        res = run_cmd([cli, "run", sample], tmp_path, stdin="7\nMaria\n3\n1\n2\n3\n")
+        assert res.returncode == 0, res.stdout + res.stderr
+        assert "--- running" in res.stdout and "Weight study" in res.stdout and "done" in res.stdout
+
+    # run: a program with semantic errors is not executed
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_path = Path(tmp)
+        sample = copy_sample("sampleSemanticErrors.epl", tmp_path)
+        res = run_cmd([cli, "run", sample], tmp_path)
+        assert res.returncode == 1
+        assert "--- running" not in res.stdout
+        assert "was not run" in res.stderr
+
+    # a stale Semantic Output.txt must not survive a run that stops earlier
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_path = Path(tmp)
+        prog = tmp_path / "stale.epl"
+        prog.write_text("integer x = 1\n", encoding="utf-8")
+        assert run_cmd([cli, "check", prog], tmp_path).returncode == 0
+        assert (tmp_path / "Semantic Output.txt").exists()
+        prog.write_text("integer x = @\n", encoding="utf-8")
+        assert run_cmd([cli, "check", prog], tmp_path).returncode == 1
+        assert not (tmp_path / "Semantic Output.txt").exists(), "stale Semantic Output.txt was left behind"
 
     print("cli suite ok")
 
 
+def test_interpreter(build_dir: Path):
+    from interpreter_cases import CASES
+
+    cli = exe_path(build_dir, "epsilon")
+    banner = "--- running "
+    for name, source, stdin, want_out, want_rc, want_err in CASES:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            prog = tmp_path / "case.epl"
+            prog.write_text(source, encoding="utf-8", newline="\n")
+            res = run_cmd([cli, "run", prog], tmp_path, stdin=stdin)
+            assert banner in res.stdout, f"[{name}] the program was not run:\n{res.stdout}\n{res.stderr}"
+            got_out = res.stdout.split(banner, 1)[1].split("\n", 1)[1].replace("\r\n", "\n")
+            assert got_out == want_out, f"[{name}] stdout differs:\n--- got ---\n{got_out!r}\n--- want ---\n{want_out!r}"
+            assert res.returncode == want_rc, f"[{name}] exit {res.returncode}, wanted {want_rc}\n{res.stderr}"
+            if want_err:
+                assert want_err in res.stderr, f"[{name}] stderr lacks {want_err!r}:\n{res.stderr}"
+            else:
+                assert res.stderr == "", f"[{name}] unexpected stderr:\n{res.stderr}"
+    print(f"interpreter suite ok ({len(CASES)} cases)")
+    test_limits(cli)
+
+
+def test_limits(cli: Path):
+    """Size limits and nesting: each must give a clear message, never a crash or silent truncation."""
+    def check(source: str, command: str = "check"):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            prog = tmp_path / "limits.epl"
+            prog.write_text(source, encoding="utf-8", newline="\n")
+            return run_cmd([cli, command, prog], tmp_path)
+
+    # identifier length: 63 is the longest name; 64 is a clear lexical error
+    ok = check("integer " + "a" * 63 + " = 1\nprint(" + "a" * 63 + ")\n")
+    assert ok.returncode == 0, ok.stdout
+    bad = check("integer " + "a" * 64 + " = 1\n")
+    assert bad.returncode == 1 and "Identifier is longer than 63 characters" in bad.stdout, bad.stdout
+
+    # integer literal range: 2^63-1 is the largest
+    ok = check("integer x = 9223372036854775807\ninteger y = 0000000000000000000000007\n")
+    assert ok.returncode == 0, ok.stdout
+    for text in ("9223372036854775808", "99999999999999999999"):
+        bad = check(f"integer x = {text}\n")
+        assert bad.returncode == 1 and "Integer literal is too large" in bad.stdout, bad.stdout
+
+    # a token longer than the shared buffer (127 characters)
+    bad = check('string s = "' + "b" * 130 + '"\n')
+    assert bad.returncode == 1 and "Token is longer than 127 characters" in bad.stdout, bad.stdout
+    ok = check('string s = "' + "b" * 125 + '"\nprint(s)\n', "run")
+    assert ok.returncode == 0 and "b" * 125 in ok.stdout
+
+    # deep nesting is a syntax error, not a stack overflow
+    ok = run_deep = check("print(" + "(" * 100 + "1" + ")" * 100 + ")\n", "run")
+    assert ok.returncode == 0 and "\n1\n" in ok.stdout.replace("\r\n", "\n"), ok.stdout[-200:]
+    for source in ("print(" + "(" * 3000 + "1" + ")" * 3000 + ")\n",
+                   "integer x = 1\nx = " + "- " * 3000 + "x\n",
+                   "integer a = 1\n" + "if a == 1 {\n" * 3000 + "}\n" * 3000):
+        bad = check(source)
+        assert bad.returncode == 1 and "nested too deeply" in bad.stdout, bad.stdout[-300:]
+
+    # many variables / many statements still work
+    ok = check("\n".join(f"integer v{i} = {i}" for i in range(4000)) + "\nprint(v3999)\n", "run")
+    assert ok.returncode == 0 and "3999" in ok.stdout
+    bad = check("\n".join(f"integer v{i} = {i}" for i in range(4100)) + "\n")
+    assert bad.returncode == 1 and bad.stdout.count("symbol table capacity exceeded") == 1, "capacity error should appear once"
+
+    # one big statement is run completely (it used to be silently cut)
+    big = "vector v = [" + ", ".join(str(i) for i in range(3000)) + "]\nprint(v[2999])\n"
+    ok = check(big, "run")
+    assert ok.returncode == 0 and "2999.0" in ok.stdout, ok.stdout[-200:]
+    print("limits ok")
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--suite", choices=("lexer", "parser", "semantic", "cli", "all"), default="all")
+    ap.add_argument("--suite", choices=("lexer", "parser", "semantic", "interpreter", "cli", "all"), default="all")
     ap.add_argument("--build-dir", type=Path, default=REPO_ROOT / "build")
     args = ap.parse_args()
 
@@ -314,6 +413,7 @@ def main():
         "lexer": test_lexer,
         "parser": test_parser,
         "semantic": test_semantic,
+        "interpreter": test_interpreter,
         "cli": test_cli,
     }
     if args.suite == "all":

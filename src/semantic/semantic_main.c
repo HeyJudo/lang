@@ -1,3 +1,4 @@
+#include "epsilon/console.h"
 #include "epsilon/lexer.h"
 #include "epsilon/parser.h"
 #include "epsilon/semantic.h"
@@ -17,6 +18,8 @@ int main(int argc, char *argv[]) {
         return 1;
     }
 
+    epsilon_console_use_utf8();
+    epsilon_remove_stale_semantic_output(argv[1]);
     lex_rc = epsilon_lex_file(argv[1]);
     if (lex_rc != 0) {
         return 1;

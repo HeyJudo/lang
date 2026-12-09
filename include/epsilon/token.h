@@ -1,6 +1,9 @@
 #ifndef EPSILON_TOKEN_H
 #define EPSILON_TOKEN_H
 
+#define EPSILON_LEXEME_MAX 128
+#define EPSILON_IDENT_MAX  63
+
 typedef enum {
     TOKEN_ERROR,
     TOKEN_END_OF_FILE,

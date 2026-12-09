@@ -4,25 +4,23 @@
 #include <string.h>
 #include <stdarg.h>
 
-#ifdef _WIN32
-__declspec(dllimport) int __stdcall SetConsoleOutputCP(unsigned int codePage);
-#endif
-
 #define TREE_BRANCH "\xE2\x94\x9C\xE2\x94\x80\xE2\x94\x80 "
 #define TREE_LAST "\xE2\x94\x94\xE2\x94\x80\xE2\x94\x80 "
 #define TREE_PIPE "\xE2\x94\x82   "
 #define TREE_SPACE "    "
 #define TREE_ARROW " \xE2\x86\x92 "
+
 #define DONE_RULE "\xE2\x95\x90\xE2\x95\x90\xE2\x95\x90\xE2\x95\x90\xE2\x95\x90\xE2\x95\x90\xE2\x95\x90\xE2\x95\x90\xE2\x95\x90\xE2\x95\x90"
 #define DONE_CHECK "\xE2\x9C\x93"
 
 #define ROW_MAX 4096
-#define LEXEME_MAX 128
+#define LEXEME_MAX EPSILON_LEXEME_MAX
 #define LABEL_MAX 200
 #define TREE_LINE_MAX 16384
 #define PREFIX_MAX 8192
 #define MAX_STATEMENT_TOKENS 50000
-#define MAX_NODES 20000
+#define MAX_NODES 100000
+#define MAX_NESTING 256
 #define NAME_MAX 64
 #define MAX_ERRORS 500
 #define MESSAGE_MAX 256
@@ -42,6 +40,7 @@ static int statementLine[MAX_STATEMENT_TOKENS];
 static char statementLexeme[MAX_STATEMENT_TOKENS][LEXEME_MAX];
 static int statementLength;
 static int statementPosition;
+
 static int statementTooLong;
 
 static int tokenType;
@@ -57,6 +56,8 @@ static int nodeLastChild[MAX_NODES];
 static int nodeNextSibling[MAX_NODES];
 static int nodeCount;
 static int treeFull;
+static int nestingDepth;
+
 static char treeLine[TREE_LINE_MAX];
 static char treePrefix[PREFIX_MAX];
 
@@ -66,15 +67,18 @@ static int stmtToProgramNode[MAX_NODES];
 static int errorLine[MAX_ERRORS];
 static char errorText[MAX_ERRORS][MESSAGE_MAX];
 static int errorCount;
+
 static int unlistedErrorCount;
 static int panicMode;
 static int afterRecovery;
 static int offendingIsName;
 static int missingBraceReported;
+
 static int statementHasError;
 
 static int parse_statement(int parent);
 static void parse_expression(int parent);
+static void syntaxError(const char *format, ...);
 
 static int tokenFromName(const char *name) {
     return epsilon_token_from_name(name);
@@ -193,6 +197,7 @@ static void collectStatement(void) {
             addToStatement();
             return;
         }
+
         if (readType == TOKEN_NEWLINE && groups > 0) {
             addToStatement();
             readToken();
@@ -206,6 +211,7 @@ static void collectStatement(void) {
             }
             continue;
         }
+
         if (readType == TOKEN_NEWLINE) {
             addToStatement();
             if (!isBlockStatement) {
@@ -229,6 +235,7 @@ static void collectStatement(void) {
         } else if (isBlockStatement && readType == TOKEN_LEFT_BRACE) {
             braces++;
             waitingForBlock = 0;
+
         } else if (isBlockStatement && readType == TOKEN_RIGHT_BRACE && braces > 0) {
             braces--;
             if (braces > 0) {
@@ -296,6 +303,10 @@ static int addNodeWithLexeme(int parent, EpsilonNodeKind kind, const char *label
     int node;
     int progParent;
     if (nodeCount >= MAX_NODES) {
+
+        if (!treeFull) {
+            syntaxError("this statement is too large (more than %d tree nodes).", MAX_NODES);
+        }
         treeFull = 1;
         return -1;
     }
@@ -361,6 +372,7 @@ static void addError(int line, const char *message) {
 static void syntaxError(const char *format, ...) {
     char message[MESSAGE_MAX];
     va_list arguments;
+
     statementHasError = 1;
     if (panicMode) {
         return;
@@ -565,12 +577,25 @@ static void parse_primary(int parent) {
     }
 }
 
+static int tooDeep(void) {
+    if (nestingDepth >= MAX_NESTING) {
+        syntaxError("this is nested too deeply (more than %d levels).", MAX_NESTING);
+        return 1;
+    }
+    return 0;
+}
+
 static void parse_power(int parent) {
     int node = addNode(parent, NODE_POWER, "<power>", -1);
     parse_primary(node);
     if (!panicMode && tokenType == TOKEN_EXPONENT) {
         matchToken(node);
+        if (tooDeep()) {
+            return;
+        }
+        nestingDepth++;
         parse_power(node);
+        nestingDepth--;
     }
 }
 
@@ -578,7 +603,12 @@ static void parse_unary(int parent) {
     int node = addNode(parent, NODE_UNARY, "<unary>", -1);
     if (tokenType == TOKEN_KEYWORD_NOT || tokenType == TOKEN_MINUS) {
         matchToken(node);
+        if (tooDeep()) {
+            return;
+        }
+        nestingDepth++;
         parse_unary(node);
+        nestingDepth--;
         return;
     }
     parse_power(node);
@@ -631,7 +661,12 @@ static void parse_or_expr(int parent) {
 
 static void parse_expression(int parent) {
     int node = addNode(parent, NODE_EXPRESSION, "<expression>", -1);
+    if (tooDeep()) {
+        return;
+    }
+    nestingDepth++;
     parse_or_expr(node);
+    nestingDepth--;
 }
 
 static void skipToBlock(void) {
@@ -663,6 +698,10 @@ static void parse_block(int parent, const char *name) {
     }
     node = addNode(parent, NODE_BLOCK, "<block>", -1);
     matchToken(node);
+    if (tooDeep()) {
+        return;
+    }
+    nestingDepth++;
     while (tokenType != TOKEN_RIGHT_BRACE && tokenType != TOKEN_END_OF_FILE) {
         if (tokenType == TOKEN_NEWLINE) {
             getToken();
@@ -670,6 +709,7 @@ static void parse_block(int parent, const char *name) {
             parse_statement(node);
         }
     }
+    nestingDepth--;
     if (tokenType == TOKEN_END_OF_FILE) {
         if (!missingBraceReported) {
             missingBraceReported = 1;
@@ -1004,7 +1044,9 @@ static void parseCollectedStatement(void) {
         }
         nodeCount = 0;
         treeFull = 0;
+        nestingDepth = 0;
         statementHasError = 0;
+
         line = tokenLine;
         root = parse_statement(-1);
         printTree(root, 0, 0);
@@ -1087,9 +1129,6 @@ int epsilon_parse_file(const char *symbol_table_path) {
     char message[MESSAGE_MAX + 64];
     int i;
 
-#ifdef _WIN32
-    SetConsoleOutputCP(65001);
-#endif
     resetParserState();
     if (symbol_table_path == NULL) {
         printf("Error: cannot open (null).\n");
