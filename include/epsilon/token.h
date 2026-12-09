@@ -1,6 +1,33 @@
+/*
+ * token.h - the list of token types, shared by the lexer and the parser.
+ *
+ * The lexer decides which token type each word is and writes its NAME in the
+ * Symbol Table. The parser reads that name and turns it back into the same
+ * type. Both need the same list in the same order, so it lives here once.
+ * The semantic analyzer also uses it (to know which operator a node holds).
+ */
 #ifndef EPSILON_TOKEN_H
 #define EPSILON_TOKEN_H
 
+/*
+ * SIZE LIMITS THAT EVERY STAGE SHARES. The lexer enforces them, so a later
+ * stage never meets a name or literal it cannot hold.
+ *   EPSILON_LEXEME_MAX  buffer for one token's text, with the '\0' (so a token
+ *                       may be at most 127 characters; for a string literal
+ *                       that includes both quotes).
+ *   EPSILON_IDENT_MAX   longest variable name, in characters.
+ */
+#define EPSILON_LEXEME_MAX 128
+#define EPSILON_IDENT_MAX  63
+
+/*
+ * Every kind of token gets a number. TOKEN_TYPE_COUNT is not a token; it is
+ * just "how many token types there are". Groups, in order: special tokens
+ * (ERROR, EOF, NEWLINE, comments), identifier and literals, keywords,
+ * statistics functions, noise words, then the operators and punctuation.
+ * The parser tests ranges of this list (for example "any keyword"), so the
+ * order matters.
+ */
 typedef enum {
     TOKEN_ERROR,
     TOKEN_END_OF_FILE,
@@ -69,8 +96,11 @@ typedef enum {
     TOKEN_TYPE_COUNT
 } EpsilonTokenType;
 
+/* The name written in the Symbol Table for each type, e.g. TOKEN_IDENTIFIER
+ * -> "IDENT". Used to print tokens and to turn a name back into a type. */
 extern const char *const epsilon_token_names[TOKEN_TYPE_COUNT];
 
+/* The reverse: "KW_IF" -> TOKEN_KEYWORD_IF. Returns -1 for an unknown name. */
 int epsilon_token_from_name(const char *name);
 
 #endif

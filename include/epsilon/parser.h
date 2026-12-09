@@ -1,3 +1,7 @@
+/*
+ * parser.h - what the rest of the program may ask of the parser: parse a
+ * Symbol Table, and get the tree it kept in memory.
+ */
 #ifndef EPSILON_PARSER_H
 #define EPSILON_PARSER_H
 

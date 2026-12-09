@@ -1,3 +1,7 @@
+/*
+ * lexer.h - what the rest of the program may ask of the lexer: lex a file,
+ * and find out where the Symbol Table will be written.
+ */
 #ifndef EPSILON_LEXER_H
 #define EPSILON_LEXER_H
 

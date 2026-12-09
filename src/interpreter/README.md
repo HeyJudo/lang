@@ -1,17 +1,18 @@
-# Interpreter (Stage 4 — Reserved)
+# Interpreter (Stage 4)
 
-This directory is reserved for the upcoming **Epsilon Interpreter**.
+`interpreter.c` runs a program that the lexer, parser and semantic analyzer accepted.
+It walks the parser's decorated parse tree (`epsilon_get_parse_tree()`) and carries out
+each statement: declarations, assignments, `input`, `print`, `if` / `elif` / `else`,
+`while`, vector operations and the statistics functions.
 
-## Planned Responsibilities
-- Runtime value representation (`integer`, `decimal`, `character`, `string`, `boolean`, `vector`)
-- Environment / lexical scope frames for variables
-- Expression evaluation, control flow (`if`/`elif`/`else`, `while`), I/O (`input`, `print`), and built-in statistical functions (`mean`, `median`, `mode`, `variance`)
-- Runtime error reporting (division by zero, out-of-bounds vector index, invalid input conversion)
+- Public API: `include/epsilon/interpreter.h` (`epsilon_run_tree`).
+- Entry point: `epsilon run <file.epl>` (`src/cli/main.c`).
+- Behaviour decisions: ADR-008 to ADR-011 in `docs/decisions.md` (runtime errors, `print` and
+  `input` formats, statistics definitions, slice meaning, evaluation order).
+- Tests: the `interpreter` suite in `tests/run_tests.py`; the cases are in
+  `tests/interpreter_cases.py`.
+- Study guide (study branch): `HOW THE INTERPRETER WORKS.md`.
 
-## Integration Points
-When implementing Stage 4:
-1. Add public headers under `include/epsilon/interpreter.h`.
-2. Add source files here (`src/interpreter/*.c`) and register them in `epsilon_core` inside `CMakeLists.txt`.
-3. Optionally add a standalone entrypoint `src/interpreter/interpreter_main.c` (`epsilon-interpreter`).
-4. Wire `epsilon run <file.epl>` inside `src/cli/main.c` (running `lex` -> `parse` -> `semantic` -> `interpret`).
-5. Add an `interpreter` test suite in `tests/run_tests.py` and register it with `CTest`.
+It only runs the program. Type checking belongs to Stage 3; reading the source belongs to
+Stages 1 and 2. It uses `symbolIndex[]` and the declarators' `dataType[]` that Stage 3 left
+on the tree.

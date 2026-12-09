@@ -1,55 +1,99 @@
+// εpsilon SYNTAX ANALYZER (parser.c) - study copy with comments.
+//
+// What it does, in order (Syntax doc 3.3 "Reading Process"):
+//   1. Reads the Symbol Table that the lexer wrote, ONE row (one token) at a time.
+//   2. Throws away comments, noise words and ERROR rows.
+//   3. Puts the other tokens in a statement buffer until the statement's
+//      terminator: the end of the line, or the closing } of an if / while.
+//   4. Parses that one statement with recursive descent (one function per
+//      grammar rule) and builds its parse tree.
+//   5. Prints the tree. On a syntax error it uses panic mode: report the line,
+//      skip to a safe token, keep going.
+//   6. Clears the buffer and repeats until EOF, then lists all errors.
+// It checks SYNTAX only. Whether a variable is declared or a type fits is the
+// semantic analyzer's job, so this program never looks at that.
+//
+// Where it fits: Stage 2. Input: Symbol Table.txt. Output: Parse Tree.txt on
+// disk (for people to read) AND the same tree kept in memory (programTree) for
+// the semantic analyzer. The entry point is epsilon_parse_file(), called by
+// parser_main.c (the standalone program) and by the CLI. The token types come
+// from token.h, shared with the lexer.
 #include "epsilon/parser.h"
 #include "epsilon/token.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdarg.h>
 
-#ifdef _WIN32
-__declspec(dllimport) int __stdcall SetConsoleOutputCP(unsigned int codePage);
-#endif
-
+// The tree drawing symbols (written as UTF-8 bytes):
+//   TREE_BRANCH "├── "   a child that has more children after it
+//   TREE_LAST   "└── "   the last child
+//   TREE_PIPE   "│   "   the line that continues past a child
+//   TREE_ARROW  " → "    "A → B" means B is the ONLY child of A (doc 3.4.5)
 #define TREE_BRANCH "\xE2\x94\x9C\xE2\x94\x80\xE2\x94\x80 "
 #define TREE_LAST "\xE2\x94\x94\xE2\x94\x80\xE2\x94\x80 "
 #define TREE_PIPE "\xE2\x94\x82   "
 #define TREE_SPACE "    "
 #define TREE_ARROW " \xE2\x86\x92 "
+// The "done" marker printed after every statement that parsed with no syntax
+// error:  ══════════ ✓ LINE 4: DONE ══════════
+//   DONE_RULE   "══════════"  (ten double-line characters)
+//   DONE_CHECK  "✓"
 #define DONE_RULE "\xE2\x95\x90\xE2\x95\x90\xE2\x95\x90\xE2\x95\x90\xE2\x95\x90\xE2\x95\x90\xE2\x95\x90\xE2\x95\x90\xE2\x95\x90\xE2\x95\x90"
 #define DONE_CHECK "\xE2\x9C\x93"
 
+// Fixed sizes. Every table below has a fixed size written in the source;
+// nothing is created or grown while the program runs (no malloc).
 #define ROW_MAX 4096
-#define LEXEME_MAX 128
+#define LEXEME_MAX EPSILON_LEXEME_MAX
 #define LABEL_MAX 200
 #define TREE_LINE_MAX 16384
 #define PREFIX_MAX 8192
 #define MAX_STATEMENT_TOKENS 50000
-#define MAX_NODES 20000
+#define MAX_NODES 100000
+#define MAX_NESTING 256
 #define NAME_MAX 64
 #define MAX_ERRORS 500
 #define MESSAGE_MAX 256
 #define PATH_MAX_LENGTH 1024
 
+// symbolTable = the input file (Symbol Table.txt), treeFile = the output
+// file (Parse Tree.txt).
 static FILE *symbolTable;
 static FILE *treeFile;
 
+// The token that was just read from the FILE (one row of the Symbol Table).
+// holdingToken = 1 means "this token was read too early, use it again for the
+// next statement" (see holdToken).
 static int readType;
 static int readLine;
 static char readLexeme[LEXEME_MAX];
 static int lastReadType = TOKEN_NEWLINE;
 static int holdingToken;
 
+// THE STATEMENT BUFFER: the tokens of ONE statement, collected until its
+// terminator. statementPosition is how far the parser has read in it.
 static int statementType[MAX_STATEMENT_TOKENS];
 static int statementLine[MAX_STATEMENT_TOKENS];
 static char statementLexeme[MAX_STATEMENT_TOKENS][LEXEME_MAX];
 static int statementLength;
 static int statementPosition;
+// statementTooLong = the statement had more tokens than the buffer can hold;
+// it is reported as an error instead of being parsed.
 static int statementTooLong;
 
+// The token the PARSER is looking at right now (the lookahead), taken from
+// the statement buffer. groupDepth counts open ( and [ so a NEWLINE inside
+// them is ignored (doc 3.3 "Open groups").
 static int tokenType;
 static int tokenLine;
 static char lexeme[LEXEME_MAX];
 static char previousLexeme[LEXEME_MAX];
 static int groupDepth;
 
+// THE PARSE TREE of the current statement. Each node has a label (for example
+// "<declaration>" or "IDENT 'x'"), its first child, its last child and its
+// next sibling. nodeToken is -1 for a non-terminal (<...>) and the token type
+// for a leaf. The tree is cleared before every statement.
 static char nodeLabel[MAX_NODES][LABEL_MAX];
 static int nodeToken[MAX_NODES];
 static int nodeFirstChild[MAX_NODES];
@@ -57,29 +101,56 @@ static int nodeLastChild[MAX_NODES];
 static int nodeNextSibling[MAX_NODES];
 static int nodeCount;
 static int treeFull;
+static int nestingDepth;   // how deeply nested the parser is right now (see tooDeep)
+// Work space for printTree: the line being printed and the "│   " prefix.
+// They are shared (not inside printTree) so very deep trees do not use up
+// the program's stack.
 static char treeLine[TREE_LINE_MAX];
 static char treePrefix[PREFIX_MAX];
 
+// THE TREE KEPT FOR THE NEXT STAGE. The tree above (nodeLabel, nodeToken, ...)
+// is only the current statement, used to print it and then cleared. programTree
+// is the WHOLE program as a tree that stays in memory; the semantic analyzer
+// reads it. It has the same shape but stores a node kind (NODE_IF_STMT, ...)
+// instead of a text label, so nobody has to compare strings later.
+// stmtToProgramNode[n] says which programTree node matches node n of the
+// current-statement tree.
 static EpsilonParseTree programTree;
 static int stmtToProgramNode[MAX_NODES];
 
+// The syntax errors found so far, printed at the end in line order.
+// panicMode       = an error was found and the parser is recovering
+// afterRecovery   = do not report a second error caused by the same mistake
+// offendingIsName = the error was "reserved word used as a name"
+// missingBraceReported = a missing } at EOF was already reported (only once)
 static int errorLine[MAX_ERRORS];
 static char errorText[MAX_ERRORS][MESSAGE_MAX];
 static int errorCount;
+// Errors after the first MAX_ERRORS are still counted here, but not listed.
 static int unlistedErrorCount;
 static int panicMode;
 static int afterRecovery;
 static int offendingIsName;
 static int missingBraceReported;
+// 1 when the statement being parsed had a syntax error (even one that was not
+// reported). Only a statement that ends with 0 gets the DONE marker.
 static int statementHasError;
 
+// These two call each other (a block holds statements, a statement holds
+// expressions), so they are declared before they are defined.
 static int parse_statement(int parent);
 static void parse_expression(int parent);
+static void syntaxError(const char *format, ...);
 
+// Turns the token name read from the file (for example "KW_IF") back into its
+// token type (the lookup itself is epsilon_token_from_name() in token.c). This
+// only READS the lexer's result; tokens are never decided by comparing lexemes.
 static int tokenFromName(const char *name) {
     return epsilon_token_from_name(name);
 }
 
+// A row looks like "5     | 12    | IDENT           | name".
+// The lexeme starts after the third '|'. Returns where it starts.
 static const char *findLexeme(const char *row) {
     int bars = 0;
     while (*row != '\0' && bars < 3) {
@@ -94,6 +165,7 @@ static const char *findLexeme(const char *row) {
     return row;
 }
 
+// Copies the lexeme up to the end of the row.
 static void copyLexeme(char *destination, const char *source) {
     int length = 0;
     while (source[length] != '\0' && source[length] != '\n' && source[length] != '\r' && length < LEXEME_MAX - 1) {
@@ -103,6 +175,9 @@ static void copyLexeme(char *destination, const char *source) {
     destination[length] = '\0';
 }
 
+// READS ONE ROW of the Symbol Table: line, column, token name, lexeme.
+// Rows that are not tokens (the header and the dashes) are skipped.
+// At the end of the file the token becomes EOF.
 static void readRow(void) {
     char row[ROW_MAX];
     char name[32];
@@ -131,6 +206,8 @@ static void readRow(void) {
     readLexeme[0] = '\0';
 }
 
+// Tokens the parser ignores (doc 3.3): ERROR (the lexer already reported it),
+// comments, and noise words (let, the, of, from, using).
 static int isDiscarded(int type) {
     return type == TOKEN_ERROR
         || type == TOKEN_LINE_COMMENT
@@ -138,6 +215,10 @@ static int isDiscarded(int type) {
         || (type >= TOKEN_NOISE_WORD_LET && type <= TOKEN_NOISE_WORD_USING);
 }
 
+// Gets the next USEFUL token from the file: reads rows until one is not
+// discarded. A NEWLINE right after another NEWLINE is also skipped, so blank
+// lines and comment-only lines count as one terminator.
+// If a token is being held, it is used instead of reading a new one.
 static void readToken(void) {
     if (holdingToken) {
         holdingToken = 0;
@@ -149,10 +230,13 @@ static void readToken(void) {
     lastReadType = readType;
 }
 
+// Keeps the token that was just read for the NEXT statement. Needed because
+// the only way to know a statement is over is to look at the token after it.
 static void holdToken(void) {
     holdingToken = 1;
 }
 
+// Adds the token that was just read to the statement buffer.
 static void addToStatement(void) {
     if (statementLength >= MAX_STATEMENT_TOKENS) {
         statementTooLong = 1;
@@ -164,10 +248,20 @@ static void addToStatement(void) {
     statementLength++;
 }
 
+// Tokens that can only START a statement: the six data types, input, print,
+// if, while. (elif and else are not included: they continue an if.)
 static int isStatementKeyword(int type) {
     return (type >= TOKEN_KEYWORD_INTEGER && type <= TOKEN_KEYWORD_IF) || type == TOKEN_KEYWORD_WHILE;
 }
 
+// COLLECTS ONE STATEMENT into the buffer, one token at a time, and stops at
+// its terminator (doc 3.3 "Statement Terminators"):
+//   - declaration, assignment, input, print: the NEWLINE at the end of the
+//     line, unless a ( or [ is still open;
+//   - if / while: the } that closes the block. For an if it also looks at the
+//     next token: elif or else means the statement goes on.
+// groups = open ( and [, braces = open { of this if/while,
+// waitingForBlock = the if/elif/else/while still needs its {.
 static void collectStatement(void) {
     int groups = 0;
     int braces = 0;
@@ -193,6 +287,9 @@ static void collectStatement(void) {
             addToStatement();
             return;
         }
+        // A NEWLINE inside an open ( or [ does not end the statement (a vector can
+        // continue on the next line). Exception: if the next line starts with a
+        // statement keyword, the ( or [ was never closed, so the group is dropped.
         if (readType == TOKEN_NEWLINE && groups > 0) {
             addToStatement();
             readToken();
@@ -206,6 +303,8 @@ static void collectStatement(void) {
             }
             continue;
         }
+        // A normal NEWLINE. It ends a simple statement. Inside a block it is kept.
+        // Before the first { of an if/while it is allowed only when { comes next.
         if (readType == TOKEN_NEWLINE) {
             addToStatement();
             if (!isBlockStatement) {
@@ -229,6 +328,9 @@ static void collectStatement(void) {
         } else if (isBlockStatement && readType == TOKEN_LEFT_BRACE) {
             braces++;
             waitingForBlock = 0;
+        // A } that closes the block of an if/while. When the outermost block closes,
+        // look past one NEWLINE: elif / else continue the if, anything else is held
+        // for the next statement and this statement is complete.
         } else if (isBlockStatement && readType == TOKEN_RIGHT_BRACE && braces > 0) {
             braces--;
             if (braces > 0) {
@@ -250,6 +352,9 @@ static void collectStatement(void) {
     }
 }
 
+// The PARSER's "next token": takes it from the statement buffer (never from
+// the file). When the buffer is used up it returns EOF, so a parse can never
+// run past its own statement. NEWLINEs inside an open ( or [ are skipped.
 static void getToken(void) {
     strcpy(previousLexeme, lexeme);
     do {
@@ -265,6 +370,9 @@ static void getToken(void) {
     } while (tokenType == TOKEN_NEWLINE && groupDepth > 0);
 }
 
+// Adds one node to programTree under progParent: its kind, token, line and
+// text, with no children yet. Returns its number, or -1 when the tree is full
+// (then programTree.overflow is set, and the semantic analyzer reports it).
 static int addProgramNode(int progParent, EpsilonNodeKind kind, int token, int line, const char *rawLexeme) {
     int node;
     if (programTree.count >= EPSILON_MAX_TREE_NODES) {
@@ -292,10 +400,19 @@ static int addProgramNode(int progParent, EpsilonNodeKind kind, int token, int l
     return node;
 }
 
+// Adds a node to BOTH trees at once: the current-statement tree (used for
+// printing, with the text label) and programTree (kept for the next stage, with
+// the kind, line and lexeme). parent = -1 means "directly under <program>".
 static int addNodeWithLexeme(int parent, EpsilonNodeKind kind, const char *label, int token, int line, const char *rawLexeme) {
     int node;
     int progParent;
     if (nodeCount >= MAX_NODES) {
+        // The statement has more nodes than the tree can hold. Dropping nodes
+        // quietly would hand the later stages a statement with pieces missing,
+        // so it is a syntax error instead (reported once, then parsing stops).
+        if (!treeFull) {
+            syntaxError("this statement is too large (more than %d tree nodes).", MAX_NODES);
+        }
         treeFull = 1;
         return -1;
     }
@@ -324,10 +441,15 @@ static int addNodeWithLexeme(int parent, EpsilonNodeKind kind, const char *label
     return node;
 }
 
+// Adds a non-terminal node (a <rule> node). It has no text of its own and
+// takes the current line.
 static int addNode(int parent, EpsilonNodeKind kind, const char *label, int token) {
     return addNodeWithLexeme(parent, kind, label, token, tokenLine, "");
 }
 
+// MATCH: the current token is the one the grammar expects, so it becomes a
+// leaf of the tree (for example "KW_IF 'if'") and the parser moves to the next
+// token. Callers check the token type first.
 static int matchToken(int parent) {
     char label[LABEL_MAX];
     int node;
@@ -348,6 +470,7 @@ static int matchToken(int parent) {
     return node;
 }
 
+// Stores one error message with its line number.
 static void addError(int line, const char *message) {
     if (errorCount >= MAX_ERRORS) {
         unlistedErrorCount++;
@@ -358,9 +481,13 @@ static void addError(int line, const char *message) {
     errorCount++;
 }
 
+// REPORTS A SYNTAX ERROR and starts panic mode. Only the first error of a
+// statement is reported; while recovering, more errors are ignored.
+// The line is the line of the token where the error was found.
 static void syntaxError(const char *format, ...) {
     char message[MESSAGE_MAX];
     va_list arguments;
+    // Any error, reported or not, means this statement does not get DONE.
     statementHasError = 1;
     if (panicMode) {
         return;
@@ -375,6 +502,8 @@ static void syntaxError(const char *format, ...) {
     addError(tokenLine, message);
 }
 
+// "'while' is a reserved word and cannot be a variable name." The keyword is
+// being used as a name, so recovery skips it too.
 static void reservedWordError(void) {
     if (!panicMode) {
         offendingIsName = 1;
@@ -382,14 +511,18 @@ static void reservedWordError(void) {
     syntaxError("'%s' is a reserved word and cannot be a variable name.", lexeme);
 }
 
+// Keywords, true/false and the four statistical functions (doc 3.4 rule).
 static int isReservedWord(int type) {
     return type >= TOKEN_KEYWORD_INTEGER && type <= TOKEN_FUNCTION_VARIANCE;
 }
 
+// = += -= *= /= %= ^=
 static int isAssignOperator(int type) {
     return type >= TOKEN_ASSIGN && type <= TOKEN_EXPONENT_ASSIGN;
 }
 
+// Tokens that can start an expression: names, literals, not, -, ( , [ and
+// the statistical functions.
 static int startsExpression(int type) {
     return (type >= TOKEN_IDENTIFIER && type <= TOKEN_STRING_LITERAL)
         || (type >= TOKEN_KEYWORD_NOT && type <= TOKEN_FUNCTION_VARIANCE)
@@ -398,6 +531,7 @@ static int startsExpression(int type) {
         || type == TOKEN_LEFT_BRACKET;
 }
 
+// Words for error messages, for example "found integer literal".
 static const char *literalName(int type) {
     switch (type) {
     case TOKEN_INTEGER_LITERAL: return "integer literal";
@@ -410,6 +544,13 @@ static const char *literalName(int type) {
     }
 }
 
+// PANIC MODE RECOVERY (doc 3.5):
+//   1. skip the token that caused the error (but never a NEWLINE, }, EOF or a
+//      statement keyword, because those show where the next statement starts);
+//   2. skip tokens until a sync token: NEWLINE, }, EOF, a statement keyword,
+//      or a name on a later line;
+//   3. if it stopped at a NEWLINE, use it as the broken statement's end;
+//   4. turn panic mode off and go on with the next statement.
 static void recoverFromError(void) {
     int line = tokenLine;
     groupDepth = 0;
@@ -429,6 +570,7 @@ static void recoverFromError(void) {
     afterRecovery = tokenLine == line;
 }
 
+// <terminator> ::= \n | EOF
 static void parse_terminator(int parent, int afterParenthesis) {
     int node;
     if (tokenType != TOKEN_NEWLINE && tokenType != TOKEN_END_OF_FILE) {
@@ -447,12 +589,16 @@ static void parse_terminator(int parent, int afterParenthesis) {
     }
 }
 
+// The optional [ \n ] of the if and while rules (for example "{" on the
+// next line).
 static void skipOptionalNewline(int parent) {
     if (tokenType == TOKEN_NEWLINE) {
         matchToken(parent);
     }
 }
 
+// IDENT [ LBRACKET [ <index> ] RBRACKET ]   with   <index> ::= <expression>
+// [ COLON <expression> ]   - covers scores[0], scores[0:2] and scores[].
 static void parse_index(int parent) {
     int index;
     matchToken(parent);
@@ -474,6 +620,7 @@ static void parse_index(int parent) {
     matchToken(parent);
 }
 
+// <vector_lit> ::= LBRACKET [ <expression> { COMMA <expression> } ] RBRACKET
 static void parse_vector_lit(int parent) {
     int node = addNode(parent, NODE_VECTOR_LIT, "<vector_lit>", -1);
     matchToken(node);
@@ -496,6 +643,8 @@ static void parse_vector_lit(int parent) {
     matchToken(node);
 }
 
+// <func_call> ::= ( FN_MEAN | FN_MEDIAN | FN_MODE | FN_VARIANCE )
+//                 LPAREN <expression> RPAREN
 static void parse_func_call(int parent) {
     int node = addNode(parent, NODE_FUNC_CALL, "<func_call>", -1);
     char name[NAME_MAX];
@@ -517,6 +666,10 @@ static void parse_func_call(int parent) {
     matchToken(node);
 }
 
+// <primary> ::= INT_LIT | DEC_LIT | CHAR_LIT | STR_LIT | KW_TRUE | KW_FALSE
+//             | IDENT [ ... index ... ] | LPAREN <expression> RPAREN
+//             | <vector_lit> | <func_call>
+// The current token alone decides which one (one token of lookahead).
 static void parse_primary(int parent) {
     int node = addNode(parent, NODE_PRIMARY, "<primary>", -1);
     switch (tokenType) {
@@ -565,25 +718,56 @@ static void parse_primary(int parent) {
     }
 }
 
+// THE NESTING LIMIT. Every parse function calls the next one, so a statement
+// like ((((...(1)...)))) or - - - - x makes the parser call itself once per
+// level, and a very deep one would overflow the program's stack and crash.
+// tooDeep() is asked before each recursive step: past MAX_NESTING levels it
+// reports an ordinary syntax error instead. The caller adds one to
+// nestingDepth before it recurses and takes it back afterwards.
+static int tooDeep(void) {
+    if (nestingDepth >= MAX_NESTING) {
+        syntaxError("this is nested too deeply (more than %d levels).", MAX_NESTING);
+        return 1;
+    }
+    return 0;
+}
+
+// <power> ::= <primary> [ CARET <power> ]
+// Calling itself on the right makes ^ right-associative: 2 ^ 3 ^ 2 = 2 ^ 9.
 static void parse_power(int parent) {
     int node = addNode(parent, NODE_POWER, "<power>", -1);
     parse_primary(node);
     if (!panicMode && tokenType == TOKEN_EXPONENT) {
         matchToken(node);
+        if (tooDeep()) {
+            return;
+        }
+        nestingDepth++;
         parse_power(node);
+        nestingDepth--;
     }
 }
 
+// <unary> ::= ( KW_NOT | MINUS ) <unary> | <power>
 static void parse_unary(int parent) {
     int node = addNode(parent, NODE_UNARY, "<unary>", -1);
     if (tokenType == TOKEN_KEYWORD_NOT || tokenType == TOKEN_MINUS) {
         matchToken(node);
+        if (tooDeep()) {
+            return;
+        }
+        nestingDepth++;
         parse_unary(node);
+        nestingDepth--;
         return;
     }
     parse_power(node);
 }
 
+// <mul_expr> ::= <unary> { ( STAR | SLASH | FLOORDIV | PERCENT ) <unary> }
+// The loop makes these left-associative.
+// The functions from here up to parse_or_expr follow the precedence table:
+// each one handles one level and calls the next higher level.
 static void parse_mul_expr(int parent) {
     int node = addNode(parent, NODE_MUL_EXPR, "<mul_expr>", -1);
     parse_unary(node);
@@ -593,6 +777,7 @@ static void parse_mul_expr(int parent) {
     }
 }
 
+// <add_expr> ::= <mul_expr> { ( PLUS | MINUS ) <mul_expr> }
 static void parse_add_expr(int parent) {
     int node = addNode(parent, NODE_ADD_EXPR, "<add_expr>", -1);
     parse_mul_expr(node);
@@ -602,6 +787,7 @@ static void parse_add_expr(int parent) {
     }
 }
 
+// <rel_expr> ::= <add_expr> { RELOP <add_expr> }   (== not= < > <= >=)
 static void parse_rel_expr(int parent) {
     int node = addNode(parent, NODE_REL_EXPR, "<rel_expr>", -1);
     parse_add_expr(node);
@@ -611,6 +797,7 @@ static void parse_rel_expr(int parent) {
     }
 }
 
+// <and_expr> ::= <rel_expr> { KW_AND <rel_expr> }
 static void parse_and_expr(int parent) {
     int node = addNode(parent, NODE_AND_EXPR, "<and_expr>", -1);
     parse_rel_expr(node);
@@ -620,6 +807,7 @@ static void parse_and_expr(int parent) {
     }
 }
 
+// <or_expr> ::= <and_expr> { KW_OR <and_expr> }
 static void parse_or_expr(int parent) {
     int node = addNode(parent, NODE_OR_EXPR, "<or_expr>", -1);
     parse_and_expr(node);
@@ -629,11 +817,19 @@ static void parse_or_expr(int parent) {
     }
 }
 
+// <expression> ::= <or_expr>   (the lowest precedence level)
 static void parse_expression(int parent) {
     int node = addNode(parent, NODE_EXPRESSION, "<expression>", -1);
+    if (tooDeep()) {
+        return;
+    }
+    nestingDepth++;
     parse_or_expr(node);
+    nestingDepth--;
 }
 
+// Recovery for a bad condition (doc 3.5 "Recovery in Loops"): skip to the {
+// or the end of the line, so the block itself can still be parsed.
 static void skipToBlock(void) {
     groupDepth = 0;
     while (tokenType != TOKEN_LEFT_BRACE && tokenType != TOKEN_NEWLINE
@@ -644,6 +840,7 @@ static void skipToBlock(void) {
     afterRecovery = 1;
 }
 
+// <condition> ::= <expression>   for if, elif and while.
 static void parse_condition(int parent, const char *keyword) {
     if (!startsExpression(tokenType)) {
         syntaxError("condition expected after '%s'.", keyword);
@@ -655,6 +852,8 @@ static void parse_condition(int parent, const char *keyword) {
     }
 }
 
+// <block> ::= LBRACE { \n } { <statement> { \n } } RBRACE
+// Parses statements until the }. Reaching EOF means the } is missing.
 static void parse_block(int parent, const char *name) {
     int node;
     if (tokenType != TOKEN_LEFT_BRACE) {
@@ -663,6 +862,10 @@ static void parse_block(int parent, const char *name) {
     }
     node = addNode(parent, NODE_BLOCK, "<block>", -1);
     matchToken(node);
+    if (tooDeep()) {
+        return;
+    }
+    nestingDepth++;
     while (tokenType != TOKEN_RIGHT_BRACE && tokenType != TOKEN_END_OF_FILE) {
         if (tokenType == TOKEN_NEWLINE) {
             getToken();
@@ -670,6 +873,7 @@ static void parse_block(int parent, const char *name) {
             parse_statement(node);
         }
     }
+    nestingDepth--;
     if (tokenType == TOKEN_END_OF_FILE) {
         if (!missingBraceReported) {
             missingBraceReported = 1;
@@ -681,6 +885,11 @@ static void parse_block(int parent, const char *name) {
     matchToken(node);
 }
 
+// <if_stmt> ::= KW_IF <condition> [ \n ] <block>
+//               { [ \n ] KW_ELIF <condition> [ \n ] <block> }
+//               [ [ \n ] KW_ELSE [ \n ] <block> ]
+// After each block it looks at the next token (past one NEWLINE):
+// elif / else = another branch, anything else = the if is finished.
 static void parse_if(int parent) {
     int node = addNode(parent, NODE_IF_STMT, "<if_stmt>", -1);
     int sawNewline;
@@ -719,6 +928,7 @@ static void parse_if(int parent) {
     }
 }
 
+// <while_stmt> ::= KW_WHILE <condition> [ \n ] <block> [ \n ]
 static void parse_while(int parent) {
     int node = addNode(parent, NODE_WHILE_STMT, "<while_stmt>", -1);
     matchToken(node);
@@ -731,6 +941,7 @@ static void parse_while(int parent) {
     skipOptionalNewline(node);
 }
 
+// <input_stmt> ::= KW_INPUT LPAREN IDENT RPAREN <terminator>
 static void parse_input(int parent) {
     int node = addNode(parent, NODE_INPUT_STMT, "<input_stmt>", -1);
     matchToken(node);
@@ -758,6 +969,10 @@ static void parse_input(int parent) {
     parse_terminator(node, 1);
 }
 
+// Looks AHEAD in the statement buffer without moving: peekType(1) is the
+// token after the current one, peekType(2) the one after that. NEWLINEs are
+// skipped (inside print( ) they do not count). Used only by
+// parse_output_content() to choose the output form.
 static int peekType(int distance) {
     int position = statementPosition;
     if (distance == 0) {
@@ -775,14 +990,18 @@ static int peekType(int distance) {
     return TOKEN_END_OF_FILE;
 }
 
+// <string_output> ::= STR_LIT
 static void parse_string_output(int parent) {
     matchToken(addNode(parent, NODE_STRING_OUTPUT, "<string_output>", -1));
 }
 
+// <variable_output> ::= IDENT
 static void parse_variable_output(int parent) {
     matchToken(addNode(parent, NODE_VARIABLE_OUTPUT, "<variable_output>", -1));
 }
 
+// <mixed_output> ::= STR_LIT COMMA IDENT   (three tokens, already checked by
+// parse_output_content, so they are matched one after another)
 static void parse_mixed_output(int parent) {
     int node = addNode(parent, NODE_MIXED_OUTPUT, "<mixed_output>", -1);
     matchToken(node);
@@ -790,6 +1009,7 @@ static void parse_mixed_output(int parent) {
     matchToken(node);
 }
 
+// <output_list> ::= <expression> { COMMA <expression> }
 static void parse_output_list(int parent) {
     int node = addNode(parent, NODE_OUTPUT_LIST, "<output_list>", -1);
     parse_expression(node);
@@ -799,6 +1019,10 @@ static void parse_output_list(int parent) {
     }
 }
 
+// <output_content> ::= <string_output> | <variable_output> | <mixed_output>
+//                    | <output_list>
+// Chooses the form by looking at the items between the parentheses (doc 3.4.2):
+// one string, one name, string , name - anything else is a general list.
 static void parse_output_content(int parent) {
     int node = addNode(parent, NODE_OUTPUT_CONTENT, "<output_content>", -1);
     if (tokenType == TOKEN_STRING_LITERAL && peekType(1) == TOKEN_RIGHT_PARENTHESIS) {
@@ -813,6 +1037,7 @@ static void parse_output_content(int parent) {
     }
 }
 
+// <output_stmt> ::= KW_PRINT LPAREN <output_content> RPAREN <terminator>
 static void parse_output_stmt(int parent) {
     int node = addNode(parent, NODE_OUTPUT_STMT, "<output_stmt>", -1);
     matchToken(node);
@@ -841,6 +1066,8 @@ static void parse_output_stmt(int parent) {
     parse_terminator(node, 1);
 }
 
+// <assign_op> ::= ASSIGN | PLUS_EQ | MINUS_EQ | STAR_EQ | SLASH_EQ
+//               | PERCENT_EQ | CARET_EQ
 static void parse_assign_op(int parent) {
     if (!isAssignOperator(tokenType)) {
         syntaxError("assignment operator expected after '%s'.", previousLexeme);
@@ -849,6 +1076,7 @@ static void parse_assign_op(int parent) {
     matchToken(addNode(parent, NODE_ASSIGN_OP, "<assign_op>", -1));
 }
 
+// <assignment> ::= IDENT <assign_op> <expression> <terminator>
 static void parse_assignment(int parent) {
     int node = addNode(parent, NODE_ASSIGNMENT, "<assignment>", -1);
     matchToken(node);
@@ -863,10 +1091,14 @@ static void parse_assignment(int parent) {
     parse_terminator(node, 0);
 }
 
+// <data_type> ::= KW_INTEGER | KW_DECIMAL | KW_CHARACTER | KW_STRING
+//               | KW_BOOLEAN | KW_VECTOR
+// (parse_statement already checked that the token is one of these)
 static void parse_data_type(int parent) {
     matchToken(addNode(parent, NODE_DATA_TYPE, "<data_type>", -1));
 }
 
+// <declarator> ::= IDENT [ ASSIGN <expression> ]
 static void parse_declarator(int parent) {
     int node = addNode(parent, NODE_DECLARATOR, "<declarator>", -1);
     char name[NAME_MAX];
@@ -890,6 +1122,7 @@ static void parse_declarator(int parent) {
     }
 }
 
+// <declaration> ::= <data_type> <declarator> { COMMA <declarator> } <terminator>
 static void parse_declaration(int parent) {
     int node = addNode(parent, NODE_DECLARATION, "<declaration>", -1);
     parse_data_type(node);
@@ -904,6 +1137,7 @@ static void parse_declaration(int parent) {
     parse_terminator(node, 0);
 }
 
+// The first token cannot start any statement: picks the clearest message.
 static void reportBadStatementStart(void) {
     if (tokenType == TOKEN_KEYWORD_ELIF || tokenType == TOKEN_KEYWORD_ELSE) {
         syntaxError("unexpected token '%s'.", lexeme);
@@ -916,6 +1150,11 @@ static void reportBadStatementStart(void) {
     }
 }
 
+// <statement> ::= <declaration> | <assignment> | <input_stmt>
+//               | <output_stmt> | <if_stmt> | <while_stmt>
+// The FIRST token decides which rule to use (doc 3.2): a data type,
+// an identifier, input, print, if or while. If the statement had an error,
+// panic mode recovery runs here.
 static int parse_statement(int parent) {
     int node = addNode(parent, NODE_STATEMENT, "<statement>", -1);
     switch (tokenType) {
@@ -953,11 +1192,14 @@ static int parse_statement(int parent) {
     return node;
 }
 
+// Prints to the screen AND to Parse Tree.txt.
 static void output(const char *text) {
     fputs(text, stdout);
     fputs(text, treeFile);
 }
 
+// Prints a node and, under it, its children. A node with only one child is
+// printed on the same line with →, like the doc's trees.
 static void printTree(int node, size_t prefixLength, int isLast) {
     size_t used;
     size_t childLength = prefixLength;
@@ -980,6 +1222,12 @@ static void printTree(int node, size_t prefixLength, int isLast) {
     }
 }
 
+// PARSES THE STATEMENT IN THE BUFFER and prints its tree. After a recovery,
+// the buffer may still hold another statement, so it loops until the buffer
+// is used up. A } with no { is reported and skipped.
+// After the tree, a statement with no syntax error gets the DONE marker.
+// An if or while gets one marker for the whole statement, and only when
+// nothing inside its blocks had an error either.
 static void parseCollectedStatement(void) {
     char message[MESSAGE_MAX];
     int root;
@@ -1004,7 +1252,9 @@ static void parseCollectedStatement(void) {
         }
         nodeCount = 0;
         treeFull = 0;
+        nestingDepth = 0;
         statementHasError = 0;
+        // The line where the statement starts, shown in the marker.
         line = tokenLine;
         root = parse_statement(-1);
         printTree(root, 0, 0);
@@ -1018,6 +1268,7 @@ static void parseCollectedStatement(void) {
     }
 }
 
+// Puts the errors in line order (doc 3.5 step 6).
 static void sortErrorsByLine(void) {
     int i;
     int j;
@@ -1035,6 +1286,7 @@ static void sortErrorsByLine(void) {
     }
 }
 
+// Parse Tree.txt is written in the same folder as the Symbol Table.
 static void makeParseTreePath(const char *tablePath, char *treePath, size_t size) {
     int folderLength = 0;
     int i;
@@ -1046,6 +1298,9 @@ static void makeParseTreePath(const char *tablePath, char *treePath, size_t size
     snprintf(treePath, size, "%.*sParse Tree.txt", folderLength, tablePath);
 }
 
+// Puts every variable back to its starting value so the parser can run more
+// than once in one program (the CLI does), and creates the <program> root of
+// programTree.
 static void resetParserState(void) {
     symbolTable = NULL;
     treeFile = NULL;
@@ -1078,18 +1333,22 @@ static void resetParserState(void) {
     programTree.root = addProgramNode(-1, NODE_PROGRAM, -1, 1, "");
 }
 
+// Gives the semantic analyzer the whole-program tree built by the last call to
+// epsilon_parse_file().
 EpsilonParseTree *epsilon_get_parse_tree(void) {
     return &programTree;
 }
 
+// THE WHOLE PARSER, as one function. (It used to be main(); parser_main.c now
+// only calls it.) Open the files, then repeat "collect one statement, parse it,
+// print its tree" until EOF, then print the errors and the verdict.
+// Returns 0 (accepted), 1 (syntax errors found, Parse Tree.txt still written)
+// or -1 (a file could not be opened).
 int epsilon_parse_file(const char *symbol_table_path) {
     char treePath[PATH_MAX_LENGTH];
     char message[MESSAGE_MAX + 64];
     int i;
 
-#ifdef _WIN32
-    SetConsoleOutputCP(65001);
-#endif
     resetParserState();
     if (symbol_table_path == NULL) {
         printf("Error: cannot open (null).\n");
@@ -1109,6 +1368,7 @@ int epsilon_parse_file(const char *symbol_table_path) {
         return -1;
     }
 
+    // The root of the whole parse tree. Each statement's tree is printed under it.
     output("<program>\n");
     for (;;) {
         collectStatement();
@@ -1119,6 +1379,8 @@ int epsilon_parse_file(const char *symbol_table_path) {
     }
     output(TREE_LAST "EOF\n\n");
 
+    // All statements are done: print every syntax error in line order, then the
+    // verdict. Only SYNTAX errors count (lexical errors are the lexer's job).
     sortErrorsByLine();
     for (i = 0; i < errorCount; i++) {
         snprintf(message, sizeof message, "Syntax error on line %d: %s\n", errorLine[i], errorText[i]);

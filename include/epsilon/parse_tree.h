@@ -1,9 +1,27 @@
+/*
+ * parse_tree.h - the shape of the parse tree the parser hands to the semantic
+ * analyzer. The parser fills it; the semantic analyzer reads it and fills the
+ * two "decoration" arrays (dataType, symbolIndex).
+ *
+ * The tree is stored in plain arrays, one array per property, and a node is
+ * just a number: kind[n], token[n], line[n], lexeme[n] describe node n, and
+ * firstChild[n] / nextSibling[n] link it to others (-1 = none). Fixed size, no
+ * malloc.
+ */
 #ifndef EPSILON_PARSE_TREE_H
 #define EPSILON_PARSE_TREE_H
 
-#define EPSILON_MAX_TREE_NODES 65536
-#define EPSILON_TREE_LEXEME_MAX 128
+#include "epsilon/token.h"
 
+/* Most nodes the tree can hold, and the longest text kept for one node. A
+ * program bigger than this sets "overflow" and the semantic analyzer reports
+ * it. */
+#define EPSILON_MAX_SYMBOLS 4096     /* most variables a program may declare */
+#define EPSILON_MAX_TREE_NODES 262144
+#define EPSILON_TREE_LEXEME_MAX EPSILON_LEXEME_MAX
+
+/* What a node is: one kind per grammar rule (NODE_IF_STMT is <if_stmt>, ...)
+ * plus NODE_TOKEN for a leaf that holds a real token. */
 typedef enum {
     NODE_TOKEN = 0,
     NODE_PROGRAM,
@@ -40,6 +58,8 @@ typedef enum {
     NODE_SYNTAX_ERROR
 } EpsilonNodeKind;
 
+/* The data types of the language, plus TYPE_NONE ("not decided yet") and
+ * TYPE_ERROR ("a mistake was already reported here"). */
 typedef enum {
     TYPE_NONE = 0,
     TYPE_INTEGER,
@@ -52,6 +72,11 @@ typedef enum {
     TYPE_COUNT
 } EpsilonType;
 
+/*
+ * THE TREE. kind/token/line/lexeme say what each node is; firstChild,
+ * lastChild and nextSibling give the shape. dataType and symbolIndex start
+ * empty and are filled in later by the semantic analyzer.
+ */
 typedef struct {
     int root;
     int count;
@@ -68,6 +93,7 @@ typedef struct {
     int symbolIndex[EPSILON_MAX_TREE_NODES];
 } EpsilonParseTree;
 
+/* The word for a type; defined in token.c. */
 const char *epsilon_type_name(EpsilonType type);
 
 #endif

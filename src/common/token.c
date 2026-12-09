@@ -1,7 +1,16 @@
+/*
+ * token.c - the token names and the type names, shared by every stage.
+ * The token list itself is in token.h; this file holds the two text tables.
+ */
 #include "epsilon/token.h"
 #include "epsilon/parse_tree.h"
 #include <string.h>
 
+/*
+ * The name of each token type, exactly as the lexer writes it in the TOKEN
+ * column of Symbol Table.txt (for example TOKEN_MULTIPLY -> "STAR"). It is a
+ * fixed table in the source.
+ */
 const char *const epsilon_token_names[TOKEN_TYPE_COUNT] = {
     [TOKEN_ERROR] = "ERROR",
     [TOKEN_END_OF_FILE] = "EOF",
@@ -69,6 +78,12 @@ const char *const epsilon_token_names[TOKEN_TYPE_COUNT] = {
     [TOKEN_COLON] = "COLON"
 };
 
+/*
+ * epsilon_token_from_name(): the parser reads a NAME from the Symbol Table
+ * and needs the token type. This checks the name against the table above,
+ * one entry at a time. Returns -1 when the name is not a token (a damaged
+ * table). It only converts what the lexer already decided.
+ */
 int epsilon_token_from_name(const char *name) {
     int type;
     if (name == NULL) {
@@ -82,6 +97,8 @@ int epsilon_token_from_name(const char *name) {
     return -1;
 }
 
+/* epsilon_type_name(): the word for a data type ("integer", "decimal", ...),
+ * used in the semantic analyzer's messages. */
 const char *epsilon_type_name(EpsilonType type) {
     switch (type) {
     case TYPE_INTEGER:   return "integer";

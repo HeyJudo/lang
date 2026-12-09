@@ -1,9 +1,14 @@
+/*
+ * semantic.h - what the rest of the program may ask of the semantic analyzer:
+ * check a tree, and look up the fixed type tables.
+ */
 #ifndef EPSILON_SEMANTIC_H
 #define EPSILON_SEMANTIC_H
 
 #include "epsilon/parse_tree.h"
 #include <stddef.h>
 
+/* One number per binary operator: the row of the type table to look in. */
 typedef enum {
     SEM_OP_ADD = 0,
     SEM_OP_SUB,
@@ -23,6 +28,7 @@ typedef enum {
     SEM_OP_COUNT
 } SemBinaryOp;
 
+/* One number per unary operator (- and not). */
 typedef enum {
     SEM_UNARY_NEG = 0,
     SEM_UNARY_NOT,
@@ -42,6 +48,12 @@ int epsilon_can_assign(EpsilonType target, EpsilonType value);
  * Returns 0 on success, -1 if arguments are invalid or out_size is too small.
  */
 int epsilon_make_semantic_output_path(const char *source_path, char *out, size_t out_size);
+
+/*
+ * Deletes an old "Semantic Output.txt" next to source_path (if there is one).
+ * Call it before a run so a failed earlier stage leaves no stale report.
+ */
+void epsilon_remove_stale_semantic_output(const char *source_path);
 
 /*
  * Performs static semantic analysis over the parser's retained parse tree,
