@@ -1,0 +1,57 @@
+# Simple calculator
+/* Asks for two numbers and an operation,
+   repeats until the user types q. */
+
+# declarations
+string name = ""
+integer count = 0
+decimal a = 0.0, b = 0.0, result = 0.0
+character op = ' '
+boolean running = true
+vector last = [0, 0, 0]
+
+# input
+print("What is your name?")
+input from (name)
+print("Hello, ", name)
+
+# loop
+while running {
+    print("Type + - * / or q to quit")
+    input(op)
+
+    # conditionals
+    if op == 'q' {
+        running = false
+    } elif op == '+' or op == '-' or op == '*' or op == '/' {
+        print("First number:")
+        input(a)
+        print("Second number:")
+        input(b)
+
+        if op == '/' and b == 0 {
+            print("Cannot divide by zero")
+        } else {
+            if op == '+' {
+                result = a + b
+            } elif op == '-' {
+                result = a - b
+            } elif op == '*' {
+                result = a * b
+            } else {
+                result = a / b
+            }
+            print(a, " ", op, " ", b, " = ", result)
+            count += 1
+            last = [a, b, result]
+        }
+    } else {
+        print("Unknown operator")
+    }
+}
+
+# output
+print("Calculations done: ", count)
+print("Last calculation: ", last)
+print using (the mean of (last))
+print("Goodbye, ", name)
