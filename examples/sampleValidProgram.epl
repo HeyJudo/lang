@@ -18,7 +18,7 @@ boolean failed = false
 vector scores = []
 vector weights = [50, 51, 52,
                   60, 61, 70]
-j = 0
+
 # Section 2: input
 input(count)
 input from (name)
@@ -98,8 +98,3 @@ while i <= 3 {
     i += 1
 }
 print("done")
-
-# Section 7: summary
-z = x + y
-print(z, offset, total, grade)
-print(name, note, scores)

@@ -66,7 +66,7 @@ This document records the locked design decisions for **Stage 3 (Semantic Analyz
 - **Decision:** Reading a declared variable before any initializer, `=`, or `input(...)` has assigned it emits a **non-blocking warning** (`Warning on line N: variable '<name>' used before being assigned a value.`). Warnings do **not** block Stage 4 (Interpreter), which initializes uninitialized declarations to their type defaults (`integer 0`, `decimal 0.0`, `character ' '`, `string ""`, `boolean false`, `vector []`). Compound assignment (`x += e`) counts as a read of `x` followed by a write to `x`.
 - **Why:**
   - Zero conflict with Chapter 3 (`G5-SYNTAX-ANALYZER-DOCUMENTATION-1.pdf`) or `PPL.pdf` (optional Rubric #8 diagnostic).
-  - Keeps `sampleValidProgram.epl` (which declares `j` without initializer on line 7) accepted with 0 errors. The sample assigns `j` on line 21, so it has no warnings.
+  - Keeps `sampleValidProgram.epl` (which declares `j` without initializer on line 7 and reads `j` on line 40 before assigning on line 93) accepted with 0 errors.
   - Aligns with `docs/semantic-interpreter-outline.md` Shared Conventions (warnings do not block interpreter) and §5.3 (default values), and with Sebesta Ch. 5 §5.8 (initialization).
 - **Doc Impact:** Confirm warning severity in Section 4.6 and Section 4.8 error/warning catalog.
 

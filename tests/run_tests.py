@@ -131,17 +131,8 @@ def test_semantic(build_dir: Path):
         content = out_file.read_text(encoding="utf-8")
         assert "=== SEMANTIC SYMBOL TABLE ===" in content
         assert "=== SYMBOL TABLE CHANGES ===" in content
-        assert "0 warning(s)" in res.stdout, res.stdout
-
-    # Warnings are reported without rejecting the program
-    with tempfile.TemporaryDirectory() as tmp:
-        tmp_path = Path(tmp)
-        sample = tmp_path / "warnings.epl"
-        sample.write_text("integer j, z\nprint(j)\n", encoding="utf-8")
-        res = run_cmd([semantic, sample], tmp_path)
-        assert res.returncode == 0, res.stdout + res.stderr
-        assert "Warning on line 2: variable 'j' used before being assigned a value." in res.stdout, res.stdout
-        assert "Warning on line 1: variable 'z' is declared but never used." in res.stdout, res.stdout
+        assert "Warning on line 40: variable 'j' used before being assigned a value." in content
+        assert "Warning on line 9: variable 'z' is declared but never used." in content
 
     # 2. Comprehensive semantic error sample rejected with all expected categories
     with tempfile.TemporaryDirectory() as tmp:
